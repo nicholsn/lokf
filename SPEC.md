@@ -300,8 +300,9 @@ it moves to the OKF subset if OKF adopts it.
 
 A source `id` that is not an absolute IRI or a CURIE is a label local to its
 concept, as a footnote label is local to its page; an id is a CURIE when the
-active context, published or project, defines its prefix. A label projects as
-a fragment of the concept's expanded IRI: `id: changelog` on
+active context, published or project, defines its prefix, and any other
+`scheme:` id, such as `rfc:7231`, is an absolute IRI. A label projects as a
+fragment of the concept's expanded IRI: `id: changelog` on
 `services/orders-api` becomes `<base_iri>services/orders-api#changelog`, and
 a concept IRI with a fragment of its own, as under a `base_iri` ending in
 `#`, takes `#<fragment>//<id>`. The label is percent-encoded, `/` included,
@@ -310,9 +311,10 @@ concept and no other concept's label. With no `base_iri` the node is the
 relative `<Concept ID>#<id>`. Two concepts may give one label to two passages
 of one file: each gets its own node and `excerpt`, and `schema:url` joins
 them. An absolute IRI or a CURIE names one node that every concept giving it
-shares, so it SHOULD carry one passage, or no `excerpt`. The toolkit writes
-each label's node IRI before JSON-LD expansion, since the published context
-alone would resolve a label against `base_iri`; `lokf export` writes it in
+shares, so it SHOULD carry one passage, or no `excerpt`; another passage of
+the same `resource` takes an id of its own. The toolkit writes each label's
+node IRI before JSON-LD expansion, since the published context alone would
+resolve a label against `base_iri`; `lokf export` writes it in
 `concepts.jsonld` with the authored id beside it as `footnote`, a key the
 file's context maps to null, so a registry reading the document offline gives
 the body's footnotes their `id` back (§11.4).
@@ -651,8 +653,11 @@ An absolute source `id` merges the same way: it names one source node that
 every concept giving it shares (§5.4). Concepts that give it different
 `excerpt`s each validate, but the SHACL shapes allow the node one, so `--shacl`
 fails. A relative `id` is local to its concept, so only that concept can give
-it two excerpts. `lokf validate` warns, naming the id and the files; the
-warning does not fail validation.
+it two excerpts. `lokf validate` warns, naming the id and the files. Under
+`--strict` every content warning is an error: this one, an unresolvable source
+`id`, a material both used and excluded, a duplicate or out-of-order log
+heading. A warning that a check left something unchecked, such as a scope
+description or a file too large to search, stays a warning.
 
 ### Local resource checks
 
