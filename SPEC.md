@@ -654,9 +654,10 @@ every concept giving it shares (§5.4). Concepts that give it different
 `excerpt`s each validate, but the SHACL shapes allow the node one, so `--shacl`
 fails. A relative `id` is local to its concept, so only that concept can give
 it two excerpts. `lokf validate` warns, naming the id and the files. Under
-`--strict` every content warning is an error: this one, an unresolvable source
-`id`, a material both used and excluded, a duplicate or out-of-order log
-heading. A warning that a check left something unchecked, such as a scope
+`--strict` every content warning is an error: this one, an unresolvable `id`
+on a source with an `excerpt` (the only sources whose ids the check reads), a
+material both used and excluded, a duplicate or out-of-order log heading. A
+warning that a check left something unchecked, such as a scope
 description or a file too large to search, stays a warning.
 
 ### Local resource checks
