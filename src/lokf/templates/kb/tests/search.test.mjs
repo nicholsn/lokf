@@ -48,3 +48,20 @@ test('keeps body words searchable while presenting readable snippets', () => {
   assert.deepEqual(terms(body).slice(-2), ['solar', 'energy']);
   assert.match(snippetFor({description:'',text:body}, 'solar'), /solar energy/);
 });
+
+test('stable searches follow local retirement chains and filter the replacement', () => {
+  const doc = (id, status, superseded_by) => ({
+    ...documents[0], title: id, concept_id: id, status, superseded_by, text: '', description: '',
+  });
+  const idx = buildIndex([
+    doc('current', 'stable'), doc('legacy two', 'deprecated', 'current'),
+    doc('legacy one', 'deprecated', 'legacy two'), doc('legacy loop', 'deprecated', 'legacy loop'),
+    doc('legacy missing', 'deprecated', 'absent'), doc('legacy unknown', 'archived', 'current'),
+  ]);
+  assert.deepEqual(searchIndex(idx, 'legacy', { status: 'stable' }), [0]);
+  assert.deepEqual(searchIndex(idx, 'legacy one', { status: 'stable', tag: 'other' }), []);
+  assert.deepEqual(searchIndex(idx, 'legacy one'), [2]);
+  assert.deepEqual(searchIndex(idx, 'legacy two', { status: 'deprecated' }), [1]);
+  assert.deepEqual(searchIndex(idx, 'loop', { status: 'stable' }), []);
+  assert.deepEqual(searchIndex(idx, 'unknown', { status: 'stable' }), []);
+});

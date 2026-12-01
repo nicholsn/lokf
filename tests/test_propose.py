@@ -141,7 +141,7 @@ def test_apply_writes_slot_and_preserves_formatting(tmp_bundle, vocab):
 
     after = term.read_text(encoding="utf-8")
     assert "# taxonomy tags" in after  # comment intact
-    assert "generated: {by: reference_agent/gemini-2.5-pro, at: 2026-03-01T00:00:00Z}" in after  # flow mapping intact
+    assert after.startswith(before.split("\n---\n", 1)[0] + "\n")  # authored YAML untouched
     assert f"{proposals[0].relation.name}:" in after
     assert WAU_IRI in after
     assert after.split("---", 2)[2] == before.split("---", 2)[2]  # body untouched
@@ -153,13 +153,20 @@ def test_apply_writes_slot_and_preserves_formatting(tmp_bundle, vocab):
     assert term.read_text(encoding="utf-8") == after
 
 
-def test_apply_preserves_blank_lines_before_the_block(tmp_bundle, vocab):
-    term = tmp_bundle / "glossary" / "active-user.md"
+@pytest.fixture
+def legacy_bundle(tmp_bundle):
+    # OKF 0.2 allowed leading blank lines and byte order marks.
+    (tmp_bundle / "index.md").write_text('---\nokf_version: "0.2"\nbase_iri: https://acme.example/knowledge/\n---\n')
+    return tmp_bundle
+
+
+def test_apply_preserves_blank_lines_before_the_block(legacy_bundle, vocab):
+    term = legacy_bundle / "glossary" / "active-user.md"
     lead = "\n\n"
     term.write_text(lead + term.read_text(encoding="utf-8"), encoding="utf-8")
     before = term.read_text(encoding="utf-8")
 
-    bundle = lokf.load_bundle(tmp_bundle)
+    bundle = lokf.load_bundle(legacy_bundle)
     proposals = propose(bundle, vocab)
     assert len(proposals) == 1
     assert apply(proposals) == proposals
@@ -186,11 +193,11 @@ def test_apply_keeps_dashes_inside_a_value(tmp_bundle, vocab):
     assert after.split("\n---\n", 1)[1] == body
 
 
-def test_apply_writes_the_byte_order_mark_back(tmp_bundle, vocab):
-    term = tmp_bundle / "glossary" / "active-user.md"
+def test_apply_writes_the_byte_order_mark_back(legacy_bundle, vocab):
+    term = legacy_bundle / "glossary" / "active-user.md"
     term.write_text("\ufeff" + term.read_text(encoding="utf-8"), encoding="utf-8")
 
-    bundle = lokf.load_bundle(tmp_bundle)
+    bundle = lokf.load_bundle(legacy_bundle)
     assert apply(propose(bundle, vocab))
 
     after = term.read_text(encoding="utf-8")
@@ -198,13 +205,13 @@ def test_apply_writes_the_byte_order_mark_back(tmp_bundle, vocab):
 
 
 @pytest.mark.parametrize("eol", ["\r\n", "\r"], ids=["CRLF", "carriage returns alone"])
-def test_apply_keeps_line_endings(tmp_bundle, vocab, eol):
-    term = tmp_bundle / "glossary" / "active-user.md"
+def test_apply_keeps_line_endings(legacy_bundle, vocab, eol):
+    term = legacy_bundle / "glossary" / "active-user.md"
     text = "\n\n" + term.read_text(encoding="utf-8")
     body = text.split("\n---\n", 2)[2]
     term.write_bytes(text.replace("\n", eol).encode("utf-8"))
 
-    bundle = lokf.load_bundle(tmp_bundle)
+    bundle = lokf.load_bundle(legacy_bundle)
     assert apply(propose(bundle, vocab))
 
     after = term.read_bytes().decode("utf-8")
@@ -225,20 +232,16 @@ def test_apply_skips_a_file_whose_block_has_gone(tmp_bundle, vocab):
     assert term.read_text(encoding="utf-8") == "# Now a plain page\n"
 
 
-def test_apply_empty_frontmatter(tmp_bundle, vocab):
+def test_page_without_type_is_not_a_proposal_source(tmp_bundle, vocab):
     notes = tmp_bundle / "notes"
     notes.mkdir()
     scratch = notes / "scratch.md"
     scratch.write_text(
-        "---\n---\n\nSee [Events](/datasets/events.md).\n", encoding="utf-8"
+        "---\ntitle: Scratch\n---\n\nSee [Events](/datasets/events.md).\n", encoding="utf-8"
     )
     bundle = lokf.load_bundle(tmp_bundle)
-    [p] = propose(bundle, vocab, concept=bundle.get("notes/scratch"))
-    assert p.relation.name == "references"
-    assert apply([p]) == [p]
-    data = lokf.parse.parse_concept(str(scratch))
-    assert data["references"] == [bundle.iri(bundle.get("datasets/events"))]
-    assert data["body"] == "See [Events](/datasets/events.md)."
+    assert bundle.get("notes/scratch") is None
+    assert all(p.source.path != scratch for p in propose(bundle, vocab))
 
 
 def test_apply_min_confidence_filters(tmp_bundle, vocab):

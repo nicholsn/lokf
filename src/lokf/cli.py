@@ -213,8 +213,8 @@ def validate(
     ),
     root: Optional[Path] = typer.Option(
         None, "--root", exists=True, file_okay=False,
-        help="Resource root for --check-resources and --check-excerpts (default: nearest "
-        "enclosing Git root, else bundle parent).",
+        help="Legacy resource root for --check-resources and --check-excerpts. "
+        "OKF 0.3 uses the bundle boundary.",
     ),
     check_ids: bool = typer.Option(
         False, "--check-ids",
@@ -224,7 +224,11 @@ def validate(
         "subject in the graph, which neither JSON Schema nor SHACL can see.",
     ),
 ) -> None:
-    """Assemble a bundle and validate it against the LOKF schema.
+    """Validate a local OKF or LOKF bundle.
+
+    A root index declaring only OKF 0.3 selects open validation. Unknown types
+    and extension keys are accepted at every level. A declared LOKF version
+    or selected domain schema enables the LOKF producer checks.
 
     Works on any bundle directory. The schema is resolved from ``--schema`` if
     passed, otherwise from the ``[tool.lokf] schema`` the nearest
@@ -257,7 +261,7 @@ def validate(
     ``id`` that concepts give different excerpts is a warning: the id is one
     node in the graph, and ``--shacl`` allows it one excerpt.
 
-    Needs LinkML, which the core install leaves out: ``pip install
+    LOKF schema checks need LinkML, available with ``pip install
     'lokf[build]'`` (or ``uvx --from 'lokf[build]' lokf validate ...``).
     """
     from lokf.validation import validate_bundle
@@ -269,9 +273,10 @@ def validate(
         raise typer.Exit(report.exit_code)
     schema = report.selected_schema
     excerpts = report.excerpts
+    target = "OKF 0.3" if report.open_okf else "KnowledgeBundle"
     ok = (
         f"OK — {report.concept_count} concepts in {bundle_dir} validate "
-        f"against KnowledgeBundle{f' ({_shown(schema)})' if schema else ''}."
+        f"against {target}{f' ({_shown(schema)})' if schema else ''}."
     )
     if check_refs:
         ok += " All in-namespace relation targets resolve."
@@ -847,10 +852,10 @@ def export(
     # document is self-contained: relative @ids like OKF v0.2 `sources[].id`
     # resolve identically for any consumer, matching graph.nt.
     ctx = schema_context(schema)
-    if bundle.base_iri:
-        ctx = [ctx, {"@base": bundle.base_iri}]
+    ctx = [ctx, {"@base": bundle.projection_base}]
+    docs = rdf.jsonld_nodes((bundle.projected_doc(c) for c in bundle.concepts), schema)
     (out_dir / "concepts.jsonld").write_text(
-        json.dumps({"@context": ctx, "@graph": bundle.docs()}, indent=2),
+        json.dumps({"@context": ctx, "@graph": docs}, indent=2),
         encoding="utf-8",
     )
     if documentation is not None:

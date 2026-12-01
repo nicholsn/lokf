@@ -4,7 +4,7 @@ import { render } from 'astro:content';
 import ConceptViews from './ConceptViews.astro';
 import { checkConceptFragments, type Navigation } from '../lib/view-navigation';
 import type { Concept } from '../lib/lokf';
-import { loadBundle, iriOf, hrefOf, titleOf, href } from '../lib/lokf';
+import { loadBundle, hrefOf, titleOf, href } from '../lib/lokf';
 import { loadProjectionIndex, loadVocabulary } from '../lib/graph-data';
 import { fieldsOf, fieldValues, incomingTitle, relationTitle, typeTitle } from '../lib/labels.mjs';
 import { loadSchema, schemaHref } from '../lib/schema-data';
@@ -12,7 +12,7 @@ import siteConfig from '../../site.config.mjs';
 
 interface Props { entry: Concept; navigation: Navigation }
 const { entry, navigation } = Astro.props;
-const [{ byIri }, projection, vocabulary] = await Promise.all([
+const [{ byIri, iris }, projection, vocabulary] = await Promise.all([
   loadBundle(), loadProjectionIndex(), loadVocabulary(),
 ]);
 const { Content, headings } = await render(entry);
@@ -24,7 +24,7 @@ const memberships = navigation.memberships.get(entry.id) ?? [];
 const d = entry.data as Record<string, any>;
 const schema = await loadSchema();
 const classUrl = schema?.classes.some((item: any) => item.name === d.type) ? schemaHref(schema, 'classes', d.type) : null;
-const myIri = iriOf(entry);
+const myIri = iris.get(entry.id)!;
 const node = projection.nodes.get(myIri);
 const document = projection.documents.get(myIri);
 const jsonld = document ? { '@context': projection.context, ...document } : undefined;
@@ -56,8 +56,9 @@ for (const { data } of projection.incoming.get(myIri) ?? []) {
 const asItems = (value: unknown): Record<string, any>[] =>
   (Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [])
     .filter((item): item is Record<string, any> => item !== null && typeof item === 'object');
-const sources = asItems(d.sources);
-const verifications = asItems(d.verified);
+const provenance = document ?? d;
+const sources = asItems(provenance.sources);
+const verifications = asItems(provenance.verified);
 const refutations = asItems(d.refuted);
 const format = (value: unknown) => value instanceof Date ? value.toISOString() : String(value ?? '');
 const readable = (slot: string) => slot.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
@@ -166,9 +167,9 @@ const correctionUrl = webUrl(siteConfig.correctionUrl) ||
       <dt>Trust tier</dt><dd>{readable(String(node?.trust_tier ?? 'unverified'))}</dd>
       {node?.edited_since_human_review && <><dt>Review currency</dt><dd>Edited after the latest human review</dd></>}
       {node?.refuted && <><dt>Refutation</dt><dd>An active refutation is recorded</dd></>}
-      {node?.stale && <><dt>Review date</dt><dd>Past the stated review date</dd></>}
+      {node?.stale && <><dt>Freshness</dt><dd>Needs a recheck</dd></>}
       {d.stale_after && <><dt>Stale after</dt><dd>{format(d.stale_after)}</dd></>}
-      {d.generated && <><dt>Generated</dt><dd>{format(d.generated.by)}{d.generated.at && ` · ${format(d.generated.at)}`}</dd></>}
+      {provenance.generated && <><dt>Generated</dt><dd>{format(provenance.generated.by)}{provenance.generated.at && ` · ${format(provenance.generated.at)}`}</dd></>}
       {d.revised && <><dt>Revised</dt><dd>{format(d.revised.by)}{d.revised.at && ` · ${format(d.revised.at)}`}</dd></>}
     </dl>
     {verifications.length > 0 && <>

@@ -264,7 +264,19 @@
     "type": "@type",
     "parameters": {
       "@type": "@id",
-      "@id": "parameter"
+      "@id": "parameter",
+      "@context": {
+        "string": "https://w3id.org/lokf/StringParameter",
+        "integer": "https://w3id.org/lokf/IntegerParameter",
+        "number": "https://w3id.org/lokf/NumberParameter",
+        "boolean": "https://w3id.org/lokf/BooleanParameter",
+        "date": "https://w3id.org/lokf/DateParameter",
+        "datetime": "https://w3id.org/lokf/DatetimeParameter",
+        "timestamp": "https://w3id.org/lokf/DatetimeParameter",
+        "time": "https://w3id.org/lokf/TimeParameter",
+        "uri": "https://w3id.org/lokf/UriParameter",
+        "json": "https://w3id.org/lokf/JsonParameter"
+      }
     },
     "predicate": {
       "@context": {
@@ -358,6 +370,10 @@
     "suggestedMinAge": {
       "@type": "xsd:integer",
       "@id": "schema:suggestedMinAge"
+    },
+    "superseded_by": {
+      "@type": "@id",
+      "@id": "dcterms:isReplacedBy"
     },
     "tags": {
       "@id": "schema:keywords"
@@ -456,7 +472,12 @@
       "@id": "schema:DefinedTerm"
     },
     "KnowledgeBundle": {
-      "@id": "KnowledgeBundle"
+      "@id": "KnowledgeBundle",
+      "@context": {
+        "license": {
+          "@id": "schema:license"
+        }
+      }
     },
     "Metric": {
       "@id": "Metric"

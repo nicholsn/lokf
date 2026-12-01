@@ -12,13 +12,17 @@ RDF graph::
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from dataclasses import dataclass
+from functools import cached_property
+from urllib.parse import quote, unquote
 
 from linkml_runtime.utils.formatutils import underscore
 
-from lokf.parse import parse_concept_fields, parse_index_text, read_markdown
-from lokf.schema import SchemaSource, load_context
+from lokf.parse import (effective_okf_version, normalize_for_consumption, parse_concept_fields,
+                        parse_index_text, read_markdown)
+from lokf.schema import SchemaSource, projection_schema, schema_context
 
 RESERVED = ("index.md", "log.md")
 
@@ -76,16 +80,32 @@ class Bundle:
         # Keep the authored value in meta for validation. Only strings can resolve IDs.
         return base if isinstance(base, str) else ""
 
+    @property
+    def projection_base(self) -> str:
+        """Namespace used for RDF ids when a plain OKF bundle omits base_iri."""
+        return self.base_iri or self.root.resolve().as_uri().rstrip("/") + "/"
+
     def resolve(self, ref: str) -> str:
         """Resolve a Concept ID or IRI to an absolute Concept IRI."""
-        if ref.startswith(("http://", "https://", "urn:")):
+        if ref.startswith(self._ABSOLUTE) or _is_curie(ref):
             return ref
-        return self.base_iri + ref.lstrip("/")
+        return self.projection_base + ref.lstrip("/")
 
     def iri(self, concept: Concept) -> str:
         """A concept's IRI: explicit ``id`` or ``base_iri`` + Concept ID."""
         value = concept.data.get("id")
-        return value if isinstance(value, str) and value else self.resolve(concept.concept_id)
+        return self.resolve(value if isinstance(value, str) and value else quote(concept.concept_id, safe="/"))
+
+    @cached_property
+    def concepts_by_path(self):
+        """Case-sensitive bundle paths, independent of the concept's explicit IRI."""
+        return {c.concept_id + ".md": c for c in self.concepts}
+
+    def projected_doc(self, concept: Concept) -> dict:
+        """The JSON-LD projection of one concept in its bundle's path context."""
+        from lokf.paths import projected_doc
+
+        return projected_doc(self, concept)
 
     def _declared_iris(self):
         for concept in self.concepts:
@@ -116,7 +136,11 @@ class Bundle:
 
     def get(self, ref: str) -> Concept | None:
         """Look up a concept by IRI, Concept ID, or bundle-relative path."""
-        return self.by_iri().get(self.resolve(ref.removesuffix(".md")))
+        found = self.by_iri().get(ref) or self.by_iri().get(self.resolve(ref.removesuffix(".md")))
+        if found is not None:
+            return found
+        path = unquote(ref.lstrip("/")).removesuffix(".md") + ".md"
+        return self.concepts_by_path.get(path)
 
 
     _ABSOLUTE = ("http://", "https://", "urn:")
@@ -164,6 +188,7 @@ class Bundle:
 
         Returns ``(concept_id, slot, target)`` per unresolved target.
         """
+        from lokf.paths import local_path
         from lokf.schema import vocabulary
 
         vocab = vocabulary(schema_path)
@@ -183,18 +208,25 @@ class Bundle:
             expanded = vocab.expand(target)
             if expanded == target and _is_curie(target):
                 return False
-            return self.in_namespace(expanded) and self.get(expanded) is None
+            return (self.in_namespace(expanded)
+                    and self.resolve(expanded.removesuffix(".md")) not in self.by_iri())
 
         out: list[tuple[str, str, str]] = []
         slots_by_type: dict[str, list[str]] = {}
         for c in self.concepts:
+            replacement = c.data.get("superseded_by")
+            if c.data.get("status") == "deprecated" and isinstance(replacement, str) and replacement:
+                path = local_path(self, c, replacement)
+                if (path is not None
+                        and path.relative_to(self.root.resolve()).as_posix() not in self.concepts_by_path):
+                    out.append((c.concept_id, "superseded_by", replacement))
             # Only the slots that hold concept ids on this concept's type: a
             # class can narrow an inherited reference slot to a string.
             type_name = c.type
             if not isinstance(type_name, str) or type_name not in vocab.classes:
                 type_name = "Concept"
             if type_name not in slots_by_type:
-                slots_by_type[type_name] = sorted(vocab.references(type_name))
+                slots_by_type[type_name] = sorted(vocab.references(type_name) - {"superseded_by"})
             for slot in slots_by_type[type_name]:
                 for target in c.reference_values(slot):
                     if dangling(target):
@@ -218,10 +250,15 @@ class Bundle:
             out.append(doc)
         return out
 
-    def to_jsonld(self, context: dict | None = None) -> list[dict]:
+    def to_jsonld(self, context: dict | None = None, schema: SchemaSource = None) -> list[dict]:
         """Each concept's frontmatter as a JSON-LD document (context attached)."""
-        ctx = context if context is not None else load_context()
-        return [{**doc, "@context": ctx} for doc in self.docs()]
+        from lokf.rdf import jsonld_nodes
+
+        schema = projection_schema(schema)
+        ctx = context if context is not None else schema_context(schema)
+        ctx = {**ctx, "@base": self.projection_base}
+        docs = jsonld_nodes((self.projected_doc(c) for c in self.concepts), schema)
+        return [{**doc, "@context": ctx} for doc in docs]
 
     def graph(self, context: dict | None = None, schema: SchemaSource = None):
         """The whole bundle as one :class:`rdflib.Graph`, under the domain
@@ -232,7 +269,8 @@ class Bundle:
         """
         from lokf.rdf import docs_to_graph
 
-        return docs_to_graph(self.docs(), context, base=self.base_iri or None, schema=schema)
+        return docs_to_graph([self.projected_doc(c) for c in self.concepts], context,
+                             base=self.projection_base, schema=schema)
 
 
 def load_bundle(path: str | pathlib.Path) -> Bundle:
@@ -242,17 +280,55 @@ def load_bundle(path: str | pathlib.Path) -> Bundle:
     the root ``index.md`` frontmatter becomes :attr:`Bundle.meta`.
     """
     root = pathlib.Path(path)
-    return _load_bundle_files(root, sorted(root.rglob("*.md")), (root / "index.md").exists())
+    markdown_files = bundle_markdown_files(root)
+    return _load_bundle_files(root, markdown_files, root / "index.md" in markdown_files)
 
 
-def _load_bundle_files(root, markdown_files, has_index):
-    meta: dict = {}
+def bundle_markdown_files(root: pathlib.Path) -> list[pathlib.Path]:
+    """Collect visible Markdown files without following links outside the bundle."""
+    files = []
+    pending = [root]
+    boundary = root.resolve()
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                path = pathlib.Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.name.endswith(".md"):
+                    if entry.is_symlink():
+                        try:
+                            target = path.resolve(strict=True)
+                        except (FileNotFoundError, RuntimeError):
+                            continue
+                        if not target.is_relative_to(boundary) or any(
+                            part.startswith(".") for part in target.relative_to(boundary).parts
+                        ):
+                            continue
+                    if entry.is_file():
+                        files.append(path)
+    return sorted(files)
+
+
+def _load_bundle_files(root, markdown_files, has_index, *, validating=False, skipped=None):
+    meta = {}
     index = root / "index.md"
     if has_index:
         meta = parse_index_text(read_markdown(index), str(index))
     concepts = []
+    exact = effective_okf_version(meta) == "0.3"
     for p in markdown_files:
-        if p.name not in RESERVED:
-            data, mappings = parse_concept_fields(read_markdown(p), str(p))
-            concepts.append(Concept(p, data, p.relative_to(root).with_suffix("").as_posix(), mappings))
+        if p.name in RESERVED:
+            continue
+        data, mappings = parse_concept_fields(read_markdown(p), str(p), optional=True, exact=exact)
+        type_name = data.get("type")
+        if not isinstance(type_name, str) or not type_name.strip():
+            if skipped is not None:
+                skipped(p, type_name)
+            continue
+        if not validating:
+            normalize_for_consumption(data)
+        concepts.append(Concept(p, data, p.relative_to(root).with_suffix("").as_posix(), mappings))
     return Bundle(root=root, meta=meta, concepts=concepts)

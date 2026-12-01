@@ -48,7 +48,7 @@ inherited fields and their ranges. Common built-in types include the following.
    `tables/<slug>.md`, `glossary/<slug>.md`. Use a kebab-case slug.
 
 2. **Write the frontmatter.** Always include `type`, `id`, `title`,
-   `description`, and provenance via `generated` (OKF v0.2 - `{ by, at }`,
+   `description`, and provenance via `generated` (OKF v0.3, `{ by, at }`,
    which supersedes the v0.1 `timestamp`). The `id` is the bundle `base_iri`
    (from the bundle's `index.md`) plus the file's relative path without `.md`.
    Example for a metric:
@@ -96,20 +96,27 @@ inherited fields and their ranges. Common built-in types include the following.
    [print(k.ljust(12), v['annotations']) for k, v in pv.items()]"
    ```
 
-   **Optional OKF v0.2 trust, provenance & lifecycle families** — add only what
+   **Optional OKF v0.3 trust, provenance & lifecycle families** — add only what
    the source actually attests (their absence is meaningful, never an error):
 
    - `sources:` — list of materials the concept is based on, each `resource`
      (REQUIRED) plus optional `id`, `title`, `author`, `usage_count`,
      `last_modified` (supersedes the v0.1 `citations`).
-   - `verified:` — list of `{ by, at }` verification events. Trust tiers derive
-     from the actors: none ⇒ unverified, only non-human actors ⇒
-     machine-confirmed, any `human:<id>` ⇒ human-reviewed.
-   - `status:` — `draft` | `stable` | `deprecated` (absent ⇒ stable);
-     `stale_after:` — a `YYYY-MM-DD` date after which the concept is stale.
+   - Set `generated.at` to the time of the latest meaningful content change.
+     Keep earlier verification events for history.
+   - Each `verified` event requires `by` and `at`. Only current events
+     contribute to the trust tier. A check at or after the last meaningful
+     change is current, as is a dated check on content without a recorded change.
+     A current `human:<id>` gives human-reviewed. Other current actors give
+     machine-confirmed. With no current checks, the concept is unverified.
+   - Set `status` to `draft`, `stable` (the default), or `deprecated`. A retired
+     concept can point to its replacement using `superseded_by`.
+   - `stale_after` gives the instant a recheck is due. A date alone means
+     midnight UTC. A date-time includes its UTC offset.
 
-   Actors (`generated.by`, `verified[].by`, `sources[].author`) are plain OKF §7
-   strings — `<producer>/<version>`, `human:<id>`, `process:<id>` — never IRIs.
+   Use an actor string in `generated.by`, `verified[].by` and `sources[].author`.
+   Write `<producer>/<version>` for a tool and `<scheme>:<id>` for other actors,
+   including `human:`, `team:` and `process:`.
 
 3. **Add typed relations as frontmatter keys** where the link is precise. These
    are the `slot`-flagged rows from `lokf vocab --bundle <bundle>`, each ranged on other

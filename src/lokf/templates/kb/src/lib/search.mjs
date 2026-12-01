@@ -20,7 +20,14 @@ export function searchableText(markdown) {
 
 export function buildIndex(documents) {
   const postings = Object.create(null);
+  const predecessors = new Map();
+  const stable = [];
   documents.forEach((doc, id) => {
+    if (doc.status === 'stable') stable.push(id);
+    if (doc.status === 'deprecated' && doc.superseded_by) {
+      if (!predecessors.has(doc.superseded_by)) predecessors.set(doc.superseded_by, []);
+      predecessors.get(doc.superseded_by).push(id);
+    }
     const fields = [
       [doc.title, 8],
       [doc.tags.join(' '), 5],
@@ -34,7 +41,17 @@ export function buildIndex(documents) {
       }
     }
   });
-  return { documents, postings };
+  // Walk backwards from stable concepts. A chain ending at a missing,
+  // non-current or cyclic target never reaches this queue.
+  const replacements = Object.create(null);
+  for (let i = 0; i < stable.length; i++) {
+    const target = stable[i];
+    for (const id of predecessors.get(documents[target].concept_id) ?? []) {
+      replacements[id] = replacements[target] ?? target;
+      stable.push(id);
+    }
+  }
+  return { documents, postings, replacements };
 }
 
 const sortedWords = new WeakMap();
@@ -78,6 +95,14 @@ export function searchIndex(index, query, filters = {}) {
       : new Map([...scores].filter(([id]) => matches.has(id))
           .map(([id, score]) => [id, score + matches.get(id)]));
   });
+  if (scores && filters.status === 'stable' && index.replacements) {
+    const current = new Map();
+    for (const [id, score] of scores) {
+      const target = index.replacements[id] ?? id;
+      current.set(target, Math.max(score, current.get(target) ?? 0));
+    }
+    scores = current;
+  }
   const ids = scores ? [...scores.keys()] : index.documents.map((_, id) => id);
   return ids.filter(id => {
     const doc = index.documents[id];

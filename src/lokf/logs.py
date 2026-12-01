@@ -5,7 +5,8 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from lokf.parse import read_markdown
+from lokf.model import bundle_markdown_files
+from lokf.parse import read_markdown, split_frontmatter
 
 
 def check_logs(root: Path):
@@ -14,7 +15,7 @@ def check_logs(root: Path):
     Markdown parsing keeps headings in fenced code, HTML, and indented code
     out of the date checks. All level-two headings represent date groups.
     """
-    yield from _check_log_files(sorted(root.rglob("log.md")))
+    yield from _check_log_files(p for p in bundle_markdown_files(root) if p.name == "log.md")
 
 
 def _check_log_files(paths):
@@ -22,7 +23,10 @@ def _check_log_files(paths):
 
     parser = MarkdownIt()
     for path in paths:
-        tokens = parser.parse(read_markdown(path))
+        raw = read_markdown(path)
+        if split_frontmatter(raw, exact=True):
+            yield "ERROR", path, 1, "log.md must not have frontmatter"
+        tokens = parser.parse(raw)
         seen = set()
         previous = None
         for i, token in enumerate(tokens):

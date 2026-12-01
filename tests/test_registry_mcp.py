@@ -109,7 +109,7 @@ def test_read_document_stays_inside_the_bundle(tools):
 def test_neighbors_describe_blank_nodes_in_the_same_hop(tools):
     """A concept's sources come back with it, not one hop later."""
     triples = tools.neighbors(A + "x")["triples"]
-    assert any(t["predicate"] == "http://schema.org/url" and t["object"]["value"] == "docs/a.md"
+    assert any(t["predicate"] == "http://schema.org/url" and t["object"]["value"] == A + "docs/a.md"
                for t in triples)
 
 
@@ -241,3 +241,48 @@ def test_registry_mcp_over_stdio(tools):
                 assert not query.is_error
                 assert any('true' in c.text.lower() for c in query.content if hasattr(c, 'text'))
     asyncio.run(exercise())
+
+
+def test_registry_preserves_okf_scalar_spelling_from_jsonld():
+    from lokf.parse import parse_concept_text
+    from lokf.registry_mcp import _as_markdown
+
+    doc = {"type": "Reference", "tags": ["1e4", "0o77"], "x-labels": {"0o10": "0010"}, "body": "Evidence."}
+    assert parse_concept_text(_as_markdown(doc)) == doc
+
+
+def test_reserved_and_hidden_members_do_not_become_concepts(tools, tmp_path):
+    folder = tmp_path / "a" / "sub"
+    folder.mkdir()
+    raw = "---\ntype: Concept\ntitle: Directory guide\n---\n"
+    (folder / "index.md").write_text(raw)
+    assert tools.resolve_iri(A + "sub/index")["concept"] is None
+    assert tools.read_document(A + "sub/index")["trust"] is None
+    (folder / ".note.md").write_text(raw)
+    (folder / "alias.md").symlink_to(".note.md")
+    assert "error" in tools.read_document(A + "sub/alias")
+    assert "error" in tools.read_document(A + "sub/.note")
+
+
+@pytest.mark.parametrize("archived", [True, False])
+def test_checkout_and_archive_use_declared_delimiter_rules(tmp_path, archived):
+    kb = _kb(tmp_path / "bundle", A, {})
+    (kb / "index.md").write_text('---\nokf_version: "0.3"\nbase_iri: ' + A + '\n---\n')
+    (kb / "note.md").write_text("\n--- \ntype: Metric\n---\n")
+    reg = Registry(path=tmp_path / "registry.yaml")
+    if archived:
+        zip_path = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for item in kb.iterdir():
+                zf.writestr("./kb/" + item.name, item.read_bytes())
+            zf.writestr(".cache/index.md", "# Archived build metadata")
+        reg.add(entry_for_archive(zip_path))
+        reg.repos[0].distribution = {"archive": str(zip_path)}
+    else:
+        reg.add(entry_for_bundle(kb))
+    tools = RegistryTools(reg, GraphStore.from_registry(reg))
+    try:
+        assert tools.resolve_iri(A + "note")["concept"] is None
+        assert tools.read_document(A + "note")["trust"] is None
+    finally:
+        tools.close()

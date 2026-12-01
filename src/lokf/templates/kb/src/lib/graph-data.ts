@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { href } from './lokf';
+import { encodedPath } from './view-navigation';
 import { incomingTitle, relationTitle, typeTitle } from './labels.mjs';
 
 export type GraphElement = { data: Record<string, any> };
@@ -50,7 +51,7 @@ export function loadGraphData(): Promise<GraphData> {
           return {
             data: {
               ...node.data,
-              href: href('/' + node.data.concept_id),
+              href: href(encodedPath(node.data.concept_id)),
               type_title: typeTitle(vocabulary, node.data.type),
               ...(doc?.description ? { description: doc.description } : {}),
               ...(Array.isArray(doc?.tags) ? { tags: doc.tags } : {}),

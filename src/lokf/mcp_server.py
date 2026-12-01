@@ -57,7 +57,7 @@ def list_concepts(bundle: str) -> list[dict]:
     """List every concept as {concept_id, type, title, iri, status, trust_tier}.
 
     ``bundle`` is a LOKF bundle directory. A fast index of what the knowledge
-    base contains — including each concept's OKF v0.2 lifecycle status and
+    base contains — including each concept's OKF v0.3 lifecycle status and
     derived trust tier — use describe_concept for the full record of any one.
     """
     from lokf import trust
@@ -83,9 +83,12 @@ def describe_concept(bundle: str, concept_id: str) -> dict:
 
     ``concept_id`` is a bundle-relative id (e.g. ``metrics/weekly-active-users``,
     with or without ``.md``). ``turtle`` is the concept's RDF projection.
+    For an Attested Computation, ``computation`` describes the definition
+    and whether the declared contract makes it eligible for attestation.
     Returns {error: ...} if no concept matches.
     """
     from lokf import rdf, trust
+    from lokf.computation import describe_computation
     from lokf.model import load_bundle
 
     b = load_bundle(bundle)
@@ -93,7 +96,7 @@ def describe_concept(bundle: str, concept_id: str) -> dict:
     concept = next((c for c in b.concepts if c.concept_id == wanted), None)
     if concept is None:
         return {"error": f"concept {concept_id!r} not found in {bundle}"}
-    return {
+    result = {
         "iri": b.iri(concept),
         "type": concept.type,
         "title": concept.title,
@@ -102,6 +105,10 @@ def describe_concept(bundle: str, concept_id: str) -> dict:
         "trust": trust.trust_summary(concept.data),
         "turtle": rdf.serialize(concept.path, "ttl", schema=_schema(bundle)),
     }
+    computation = describe_computation(b, concept)
+    if computation is not None:
+        result["computation"] = computation
+    return result
 
 
 @server.tool()

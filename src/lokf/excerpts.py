@@ -30,7 +30,8 @@ import stat
 from pathlib import Path
 from urllib.parse import urljoin
 
-from lokf.resources import _entries, kind_of
+from lokf.paths import legacy_paths
+from lokf.resources import _entries, checked_path, kind_of
 
 GAP = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 NOTE = re.compile(r"\[[^\[\]\n]{1,40}\]")
@@ -112,7 +113,8 @@ def excerpt_findings(bundle, root: Path, stats: dict | None = None):
     its local resource. *stats*, when given, receives ``local``, the excerpts
     checked against a file, and ``remote``, the ones on a URL, which is never
     fetched, plus ``unchecked`` for local files that could not be compared."""
-    root = root.resolve()
+    legacy = legacy_paths(bundle)
+    root = root.resolve() if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         for i, entry in _entries(concept, "sources"):
@@ -122,7 +124,7 @@ def excerpt_findings(bundle, root: Path, stats: dict | None = None):
             where = concept.path.relative_to(bundle.root).as_posix()
             key = f"/sources/{i}/excerpt"
             label = f"{bundle.iri(concept)}: `sources[{i}].excerpt` ({_short(excerpt)})"
-            kind = kind_of(value)
+            kind = kind_of(value, uri_reference=not legacy)
             if kind == "uri":
                 remote += 1
                 continue
@@ -136,7 +138,7 @@ def excerpt_findings(bundle, root: Path, stats: dict | None = None):
                 yield "excerpt.resource", where, key, "ERROR", f"{label} quotes a pattern; an excerpt needs one file: {value!r}"
                 continue
             try:
-                path = (root / value).resolve()
+                path = checked_path(bundle, concept, value, root)
             except OSError as exc:
                 unchecked += 1
                 yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"

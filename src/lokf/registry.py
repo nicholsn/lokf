@@ -106,10 +106,11 @@ def _source_url(
     Returns ``None`` when the entry has neither, or the IRI is the bundle's
     namespace root (empty Concept ID) — neither names a document.
     """
-    if not concept_id:
+    if (not concept_id or concept_id.startswith("/") or "\\" in concept_id
+            or any(part.startswith(".") for part in concept_id.split("/"))):
         return None
     if entry.source_base:
-        return entry.source_base.rstrip("/") + "/" + concept_id + ".md"
+        return entry.source_base.rstrip("/") + "/" + urllib.parse.quote(concept_id) + ".md"
     if entry.path:
         root = pathlib.Path(entry.path)
         if not root.is_absolute() and base is not None:
@@ -155,7 +156,7 @@ class Registry:
         if best is not None:
             if iri in best.id_index:
                 return best, "id_index", best.id_index[iri]
-            return best, "prefix", iri[len(best.base_iri):].lstrip("/")
+            return best, "prefix", urllib.parse.unquote(iri[len(best.base_iri):].lstrip("/"))
         for e in self.repos:
             if iri in e.id_index:
                 return e, "id_index", e.id_index[iri]
@@ -606,7 +607,7 @@ def entry_for_bundle(
     id_index: dict[str, str] = {}
     for c in bundle.concepts:
         actual = bundle.iri(c)
-        if actual != base_iri + c.concept_id:  # explicit id diverges from the mint rule
+        if actual != base_iri + urllib.parse.quote(c.concept_id):  # explicit id diverges from the mint rule
             id_index[actual] = c.concept_id
 
     foreign = sorted(iri for iri in id_index if not iri.startswith(base_iri))
@@ -723,6 +724,23 @@ def _fetch(source: str, dest: pathlib.Path, max_bytes: int = MAX_ARCHIVE_BYTES) 
     return pathlib.Path(source)
 
 
+def _archive_prefix(names, label: str) -> str:
+    """The root index or one visible directory containing a bundle-root index."""
+    roots = set()
+    for name in names:
+        if not name.endswith("index.md"):
+            continue
+        parts = pathlib.PurePosixPath(name).parts
+        prefix = name.removesuffix("index.md")  # Retain a zip producer's leading "./".
+        if parts == ("index.md",):
+            return prefix
+        if len(parts) == 2 and parts[1] == "index.md" and not parts[0].startswith((".", "/")):
+            roots.add(prefix)
+    if len(roots) != 1:
+        raise ValueError(f"{label}: expected index.md at the top or in one top-level directory, found {len(roots)}")
+    return roots.pop()
+
+
 def _unpack(archive: pathlib.Path, dest: pathlib.Path, label: str | None = None) -> pathlib.Path:
     """Unpack a bundle zip into *dest* and return the bundle's root directory.
 
@@ -752,18 +770,11 @@ def _unpack(archive: pathlib.Path, dest: pathlib.Path, label: str | None = None)
                     raise ValueError(f"{name}: unsafe member path {info.filename!r}")
             if sum(i.file_size for i in infos) > MAX_ARCHIVE_BYTES:
                 raise ValueError(f"{name} unpacks to more than {MAX_ARCHIVE_BYTES} bytes")
+            prefix = _archive_prefix(zf.namelist(), name)
             zf.extractall(dest)
     except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError) as exc:
         raise ValueError(f"{name} cannot be unpacked: {exc}") from exc
-    if (dest / "index.md").is_file():
-        return dest
-    roots = [d for d in dest.iterdir() if d.is_dir() and (d / "index.md").is_file()]
-    if len(roots) != 1:
-        raise ValueError(
-            f"{name}: expected index.md at the top or in one top-level "
-            f"directory, found {len(roots)}"
-        )
-    return roots[0]
+    return dest / prefix
 
 
 def entry_for_archive(

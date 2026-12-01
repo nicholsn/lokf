@@ -23,7 +23,7 @@ def test_loads_eight_concepts_skipping_reserved(bundle):
 
 def test_bundle_meta(bundle):
     assert bundle.base_iri == "https://acme.example/knowledge/"
-    assert bundle.meta["lokf_version"] == "0.2"
+    assert bundle.meta["lokf_version"] == "0.3"
 
 
 def test_iri_resolution(bundle):
@@ -39,7 +39,7 @@ def test_iri_resolution(bundle):
 
 def test_graph_matches_committed_projection(bundle):
     g = bundle.graph()
-    assert len(g) == 157  # examples/acme-knowledge.nt
+    assert len(g) == 167  # examples/acme-knowledge.nt
 
     from rdflib import URIRef
 
