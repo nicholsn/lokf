@@ -331,9 +331,8 @@ def test_strict_fails_a_curie_and_its_iri_with_two_excerpts(tmp_path):
 
 def test_strict_accepts_two_labels_whose_nodes_only_look_alike(tmp_path):
     """`report` citing `part//evidence` and `report#part` citing `evidence`
-    are two nodes, so their different excerpts pass `--strict`. The node the
-    second label names, given as an absolute id with another excerpt, is one
-    shared node and fails it."""
+    are two nodes, so `--strict` passes their different excerpts; the second
+    node given as an absolute id with another excerpt is shared and fails."""
     kb = fragment_pair_at(tmp_path / 'kb')
     result = runner.invoke(app, ['validate', str(kb), '--strict', '--shacl'])
     assert result.exit_code == 0, result.output

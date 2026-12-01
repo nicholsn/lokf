@@ -27,8 +27,8 @@ from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches,
 
 MAX_DIAGNOSTICS = 100
 MAX_TEXT = 512
-# Warnings that only say a check could not look at something. They describe the
-# check's coverage, not the bundle's content, so strict mode leaves them warnings.
+# Warnings that a check could not look at something: about coverage, not
+# content, so strict mode leaves them warnings.
 COVERAGE_WARNINGS = frozenset({"excerpt.unchecked", "resource.unchecked"})
 
 
