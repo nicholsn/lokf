@@ -272,8 +272,8 @@ def test_read_document_from_concepts_jsonld_keeps_the_footnote_label(tmp_path):
 
 
 def test_read_document_from_concepts_jsonld_gives_each_source_its_authored_id(tmp_path):
-    """A label comes back as the label and an absolute id as itself, even one
-    spelled like a label's node, so the body's footnotes join their entries."""
+    """A label comes back as the label, an absolute id as itself, even one
+    spelled like a label's node."""
     from typer.testing import CliRunner
 
     from lokf.cli import app

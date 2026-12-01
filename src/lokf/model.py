@@ -220,7 +220,7 @@ class Bundle:
 
     def to_jsonld(self, context: dict | None = None) -> list[dict]:
         """Each concept's frontmatter as a JSON-LD document (context attached),
-        with each local source id made absolute as :meth:`graph` makes it."""
+        its local source ids absolute as in :meth:`graph`."""
         from lokf.rdf import with_source_nodes
 
         ctx = context if context is not None else load_context()

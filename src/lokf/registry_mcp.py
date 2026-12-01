@@ -108,9 +108,8 @@ def _safe_name(concept_id: str) -> str | None:
 
 
 def _as_markdown(doc: dict) -> str:
-    """A concepts.jsonld document back as frontmatter and body. The export
-    writes a local source id as its node IRI and keeps the id as authored
-    beside it; that goes back as the ``id`` the body's footnotes cite."""
+    """A concepts.jsonld document back as frontmatter and body. A source id
+    the export rewrote goes back as authored, so the body's footnotes join it."""
     import yaml
 
     from lokf.rdf import FOOTNOTE_KEY

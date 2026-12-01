@@ -191,12 +191,11 @@ def excerpt_conflicts(bundle, context=None):
 def excerpt_conflict_findings(bundle, context=None):
     """Yield a warning for each source node cited with different excerpts.
 
-    A relative ``id`` names a node under its own concept, so only that concept
-    can give it two excerpts. An absolute IRI or CURIE names one node shared
-    by every concept giving it (SPEC §5.4). The SHACL shapes allow a node one
-    ``lokf:excerpt`` and report the node, not the files. Nodes are found as
-    the projection finds them under *context* (default: the published one),
-    so two spellings of one IRI are one node.
+    A relative ``id`` names a node under its own concept; an absolute IRI or
+    CURIE names one node that every concept giving it shares (SPEC §5.4).
+    SHACL allows a node one ``lokf:excerpt`` and reports the node, not the
+    files. Nodes are found as the projection finds them under *context*
+    (default: the published one), so two spellings of one IRI are one node.
     """
     from lokf.rdf import context_prefixes, source_node_iri
 

@@ -62,11 +62,11 @@ def _strip_context(obj):
 
 
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-# What a local source label keeps unencoded. `/` is encoded, so the `//` that
-# parts a concept's fragment from its label never comes from a label.
+# What a local source label keeps unencoded. `/` is not among them, so `//`
+# never comes from a label.
 _LABEL_SAFE = "?:@!$&'()*+,;=-._~"
-#: The key under which `lokf export` keeps a local source id as authored,
-#: beside the node IRI it writes as `id`; the file's context maps it to null.
+#: The key under which `lokf export` keeps a local source id as authored beside
+#: the node IRI; the file's context maps it to null.
 FOOTNOTE_KEY = "footnote"
 
 
@@ -118,14 +118,13 @@ def source_node_iri(concept_iri: str | None, ref: str, base: str | None = None,
                     context=None, *, prefixes: dict[str, str] | None = None) -> str:
     """The IRI of the source node a ``sources[].id`` names (SPEC §5.4).
 
-    A CURIE or absolute IRI names a shared node and is expanded under
-    *context* (default: the published one). Any other id is a label local to
-    its concept: ``<concept IRI>#<id>``, or ``<concept IRI>//<id>`` when the
-    concept IRI has a fragment already, as under a ``base_iri`` ending in
-    ``#``. The label is percent-encoded, ``/`` included, so ``//`` parts the
-    fragment from the label and never comes from a label. A Concept ID
-    derived from a path has no empty segment, so ``//`` cannot name a
-    concept. A relative concept IRI yields a relative node IRI.
+    A CURIE or absolute IRI names a shared node, expanded under *context*
+    (default: the published one). Any other id is a label local to its
+    concept: ``<concept IRI>#<id>``, or ``<concept IRI>//<id>`` when the
+    concept IRI has a fragment already. The label is percent-encoded, ``/``
+    included, so ``//`` never comes from a label, and a path-derived Concept
+    ID has no empty segment, so ``//`` names no concept. A relative concept
+    IRI gives a relative node IRI.
 
     Raises ``ValueError`` for an id that is not a valid IRI reference.
     """
@@ -142,11 +141,10 @@ def source_node_iri(concept_iri: str | None, ref: str, base: str | None = None,
 def with_source_nodes(docs: list[dict], base: str | None = None, context=None, *,
                       authored: str | None = None) -> list[dict]:
     """Copies of *docs* with each local ``sources[].id`` made absolute by
-    :func:`source_node_iri` under *context*. JSON-LD resolves a relative
-    ``@id`` against one document base, so the per-concept IRI is set here
-    first. A blank or invalid id is left for JSON-LD to report. With
-    *authored*, a rewritten entry keeps the id as written under that key, for
-    a reader that joins the body's footnotes to it again.
+    :func:`source_node_iri` under *context*, since JSON-LD would resolve it
+    against the document base. A blank or invalid id is left for JSON-LD to
+    report. With *authored*, a rewritten entry keeps the id as written under
+    that key.
     """
     prefixes = context_prefixes(context)
     out = []

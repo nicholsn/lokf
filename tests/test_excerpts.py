@@ -139,10 +139,9 @@ def cite_at(root, **ids_and_excerpts):
 
 
 def test_a_relative_source_id_is_local_to_its_concept(tmp_path):
-    """SPEC §5.4: a relative source `id` is a label local to its concept, as a
-    footnote label is local to its page. Two concepts quoting two passages under
-    one label get one node each, and still share the material through
-    `schema:url`."""
+    """SPEC §5.4: a relative source `id` is local to its concept. Two concepts
+    quoting two passages under one label get one node each; `schema:url` still
+    joins them."""
     from rdflib import Literal, URIRef
     from lokf.rdf import graph_of
 
