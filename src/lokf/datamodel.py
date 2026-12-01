@@ -2,7 +2,7 @@
 # Schema: lokf
 #
 # id: https://w3id.org/lokf/schema
-# description: LOKF is a semantic, ontology-grounded profile of the Google Open Knowledge Format (OKF v0.2). It preserves OKF's authoring model — a directory of markdown files, each with a small YAML frontmatter block describing one concept — but binds every concept, field, and relationship to established web vocabularies (schema.org, W3C DCAT, and W3C PROV-O). Because the frontmatter keys are LinkML slots mapped to IRIs, a LOKF concept file, once a LinkML-generated JSON-LD @context is attached, is simultaneously human-readable markdown AND valid JSON-LD that expands losslessly to RDF triples. The entire format is defined in this single LinkML schema, from which the JSON-LD context, JSON Schema, SHACL shapes, and an OWL ontology are generated.
+# description: LOKF is a semantic, ontology-grounded profile of the Open Knowledge Format (OKF v0.3). It preserves OKF's authoring model — a directory of markdown files, each with a small YAML frontmatter block describing one concept — but binds every concept, field, and relationship to established web vocabularies (schema.org, W3C DCAT, and W3C PROV-O). Because the frontmatter keys are LinkML slots mapped to IRIs, a LOKF concept file, once a LinkML-generated JSON-LD @context is attached, is simultaneously human-readable markdown AND valid JSON-LD that expands losslessly to RDF triples. The entire format is defined in this single LinkML schema, from which the JSON-LD context, JSON Schema, SHACL shapes, and an OWL ontology are generated.
 # license: https://creativecommons.org/licenses/by/4.0/
 
 import dataclasses
@@ -190,7 +190,7 @@ class KnowledgeBundle(YAMLRoot):
     context: Optional[Union[str, URI]] = None
     title: Optional[str] = None
     description: Optional[str] = None
-    license: Optional[Union[str, URIorCURIE]] = None
+    license: Optional[str] = None
     publisher: Optional[Union[dict, "Agent"]] = None
     concepts: Optional[Union[dict[Union[str, ConceptId], Union[dict, "Concept"]], list[Union[dict, "Concept"]]]] = empty_dict()
 
@@ -213,8 +213,8 @@ class KnowledgeBundle(YAMLRoot):
         if self.description is not None and not isinstance(self.description, str):
             self.description = str(self.description)
 
-        if self.license is not None and not isinstance(self.license, URIorCURIE):
-            self.license = URIorCURIE(self.license)
+        if self.license is not None and not isinstance(self.license, str):
+            self.license = str(self.license)
 
         if self.publisher is not None and not isinstance(self.publisher, Agent):
             self.publisher = Agent(**as_dict(self.publisher))
@@ -258,6 +258,7 @@ class Concept(YAMLRoot):
     dependsOn: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     derivedFrom: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     isReplacedBy: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
+    superseded_by: Optional[Union[str, ConceptId]] = None
     about: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     sameAs: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     relatedTo: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
@@ -347,6 +348,9 @@ class Concept(YAMLRoot):
         if not isinstance(self.isReplacedBy, list):
             self.isReplacedBy = [self.isReplacedBy] if self.isReplacedBy is not None else []
         self.isReplacedBy = [v if isinstance(v, ConceptId) else ConceptId(v) for v in self.isReplacedBy]
+
+        if self.superseded_by is not None and not isinstance(self.superseded_by, ConceptId):
+            self.superseded_by = ConceptId(self.superseded_by)
 
         if not isinstance(self.about, list):
             self.about = [self.about] if self.about is not None else []
@@ -826,7 +830,7 @@ class Role(Concept):
 @dataclass(repr=False)
 class AttestedComputation(Concept):
     """
-    A sanctioned, immutable recipe for computing a value (OKF v0.2 §10), carried as its own concept type. The
+    A sanctioned, immutable recipe for computing a value (OKF v0.3 §10), carried as its own concept type. The
     frontmatter is the contract: the agent may only bind the declared `parameters`, the `executor` runs the bound
     computation and returns a receipt, and the `attester` deterministically compares what actually ran against this
     recipe. The computation text lives in the body's `# Computation` fenced block or in the file named by
@@ -961,6 +965,7 @@ class Person(Agent):
     dependsOn: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     derivedFrom: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     isReplacedBy: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
+    superseded_by: Optional[Union[str, ConceptId]] = None
     about: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     sameAs: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     relatedTo: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
@@ -1050,6 +1055,9 @@ class Person(Agent):
         if not isinstance(self.isReplacedBy, list):
             self.isReplacedBy = [self.isReplacedBy] if self.isReplacedBy is not None else []
         self.isReplacedBy = [v if isinstance(v, ConceptId) else ConceptId(v) for v in self.isReplacedBy]
+
+        if self.superseded_by is not None and not isinstance(self.superseded_by, ConceptId):
+            self.superseded_by = ConceptId(self.superseded_by)
 
         if not isinstance(self.about, list):
             self.about = [self.about] if self.about is not None else []
@@ -1145,6 +1153,7 @@ class Organization(Agent):
     dependsOn: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     derivedFrom: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     isReplacedBy: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
+    superseded_by: Optional[Union[str, ConceptId]] = None
     about: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     sameAs: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
     relatedTo: Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]] = empty_list()
@@ -1234,6 +1243,9 @@ class Organization(Agent):
         if not isinstance(self.isReplacedBy, list):
             self.isReplacedBy = [self.isReplacedBy] if self.isReplacedBy is not None else []
         self.isReplacedBy = [v if isinstance(v, ConceptId) else ConceptId(v) for v in self.isReplacedBy]
+
+        if self.superseded_by is not None and not isinstance(self.superseded_by, ConceptId):
+            self.superseded_by = ConceptId(self.superseded_by)
 
         if not isinstance(self.about, list):
             self.about = [self.about] if self.about is not None else []
@@ -1475,7 +1487,7 @@ class Citation(YAMLRoot):
 @dataclass(repr=False)
 class Source(YAMLRoot):
     """
-    A material a concept derives from (OKF v0.2 §5.1) — a pointer (`resource`) plus objective per-source credibility
+    A material a concept derives from (OKF v0.3 §5.1) — a pointer (`resource`) plus objective per-source credibility
     signals (`author`, `usage_count`, `last_modified`) from which consumers infer trust; OKF stores signals, never a
     score. Markdown footnotes whose label equals `id` attribute individual claims to this entry. Supersedes Citation.
     """
@@ -1595,7 +1607,7 @@ class Audience(YAMLRoot):
 @dataclass(repr=False)
 class UsageWindow(YAMLRoot):
     """
-    The `{ from, to }` date range framing every `usage_count` signal (OKF v0.2 §5.1). Written once as a sibling of
+    The `{ from, to }` date range framing every `usage_count` signal (OKF v0.3 §5.1). Written once as a sibling of
     `sources`; a single Source entry MAY carry its own override.
     """
     _inherited_slots: ClassVar[list[str]] = []
@@ -1621,7 +1633,7 @@ class UsageWindow(YAMLRoot):
 @dataclass(repr=False)
 class Generation(YAMLRoot):
     """
-    How and when the current content was produced (OKF v0.2 `generated`, §5.2). Modeled as the PROV activity that
+    How and when the current content was produced (OKF v0.3 `generated`, §5.2). Modeled as the PROV activity that
     generated the concept, so "who wrote this, when" is a one-hop join from the concept via prov:wasGeneratedBy, with
     both slots keeping PROV's activity-side semantics (prov:wasAssociatedWith, prov:endedAtTime) — domain/range
     correct with no reasoner or subproperty entailment required.
@@ -1655,9 +1667,9 @@ class Generation(YAMLRoot):
 @dataclass(repr=False)
 class Revision(YAMLRoot):
     """
-    The latest in-place edit of the content, for a producer that keeps `generated` as the production event: who
-    changed it last, and when. One mapping, never a list; a later edit overwrites it. PROV has no class for it, so the
-    class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.
+    The latest in-place edit of the content, identifying who changed it and when. One mapping, never a list; a later
+    edit overwrites it. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares
+    it a subclass of prov:Activity.
     """
     _inherited_slots: ClassVar[list[str]] = []
 
@@ -1688,9 +1700,9 @@ class Revision(YAMLRoot):
 @dataclass(repr=False)
 class Verification(YAMLRoot):
     """
-    One verification event (OKF v0.2 `verified`, §5.2): an actor confirmed the content against its sources or resource
-    at a time. Independent checks accumulate as separate events; trust tiers (unverified / machine-confirmed /
-    human-reviewed) are derived from the actors, never stored. PROV has no Verification class, so the class IRI is
+    One verification event (OKF v0.3 `verified`, §5.2): an actor confirmed the content against its sources or resource
+    at a time. Independent checks accumulate as separate events. Trust tiers (unverified / machine-confirmed /
+    human-reviewed) are derived from current events, never stored. PROV has no Verification class, so the class IRI is
     honestly lokf-minted; the generated ontology declares it a subclass of prov:Activity.
     """
     _inherited_slots: ClassVar[list[str]] = []
@@ -1701,7 +1713,7 @@ class Verification(YAMLRoot):
     class_model_uri: ClassVar[URIRef] = LOKF.Verification
 
     by: str = None
-    at: Optional[Union[str, XSDDateTime]] = None
+    at: Union[str, XSDDateTime] = None
     revision: Optional[str] = None
 
     def __post_init__(self, *_: str, **kwargs: Any):
@@ -1710,7 +1722,9 @@ class Verification(YAMLRoot):
         if not isinstance(self.by, str):
             self.by = str(self.by)
 
-        if self.at is not None and not isinstance(self.at, XSDDateTime):
+        if self._is_empty(self.at):
+            self.MissingRequiredField("at")
+        if not isinstance(self.at, XSDDateTime):
             self.at = XSDDateTime(self.at)
 
         if self.revision is not None and not isinstance(self.revision, str):
@@ -1763,7 +1777,7 @@ class Refutation(YAMLRoot):
 @dataclass(repr=False)
 class Parameter(YAMLRoot):
     """
-    A typed, named hole in an Attested Computation that the agent may fill (OKF v0.2 §10.2). Binding semantics (SQL
+    A typed, named hole in an Attested Computation that the agent may fill (OKF v0.3 §10.2). Binding semantics (SQL
     bind variable, dbt var, Python argument) follow the concept's `runtime`. The `type` key deliberately shares the
     global JSON-LD @type alias — see the attribute comment for the exact triple that results.
     """
@@ -1775,8 +1789,8 @@ class Parameter(YAMLRoot):
     class_model_uri: ClassVar[URIRef] = LOKF.Parameter
 
     name: str = None
-    required: Optional[Union[bool, Bool]] = None
-    type: Optional[Union[str, "ParameterType"]] = None
+    type: str = None
+    required: Optional[Union[bool, Bool]] = False
 
     def __post_init__(self, *_: str, **kwargs: Any):
         if self._is_empty(self.name):
@@ -1784,11 +1798,13 @@ class Parameter(YAMLRoot):
         if not isinstance(self.name, str):
             self.name = str(self.name)
 
+        if self._is_empty(self.type):
+            self.MissingRequiredField("type")
+        if not isinstance(self.type, str):
+            self.type = str(self.type)
+
         if self.required is not None and not isinstance(self.required, Bool):
             self.required = Bool(self.required)
-
-        if self.type is not None and not isinstance(self.type, ParameterType):
-            self.type = ParameterType(self.type)
 
         super().__post_init__(**kwargs)
 
@@ -1796,7 +1812,7 @@ class Parameter(YAMLRoot):
 @dataclass(repr=False)
 class Executor(YAMLRoot):
     """
-    How an Attested Computation is run (OKF v0.2 §10.2): `resource` names run instructions or code a runner follows;
+    How an Attested Computation is run (OKF v0.3 §10.2): `resource` names run instructions or code a runner follows;
     `receipt` declares the field names a run must return — the evidence surface the attester inspects. No established
     vocabulary has an execution-interface class, so the IRI is honestly lokf-minted; schema:EntryPoint (an invocation
     specification) is the nearest real term.
@@ -1827,7 +1843,7 @@ class Executor(YAMLRoot):
 @dataclass(repr=False)
 class Attester(YAMLRoot):
     """
-    The deterministic, non-LLM check for an Attested Computation (OKF v0.2 §10.2): `resource` names code that takes a
+    The deterministic, non-LLM check for an Attested Computation (OKF v0.3 §10.2): `resource` names code that takes a
     run's receipt and returns a verdict, run consumer-side. Honestly lokf-minted.
     """
     _inherited_slots: ClassVar[list[str]] = []
@@ -2000,7 +2016,7 @@ class FieldType(EnumDefinitionImpl):
 
 class ConceptStatus(EnumDefinitionImpl):
     """
-    Lifecycle status of a concept (OKF v0.2 §5.4). Absent means stable. Each value maps to a real IRI in the ADMS
+    Lifecycle status of a concept (OKF v0.3 §5.4). Absent means stable. Each value maps to a real IRI in the ADMS
     status controlled vocabulary (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for adms:status). On
     the flat-context path the value serializes as a text literal — sanctioned usage of schema:creativeWorkStatus,
     which is deliberately text-valued; the IRIs surface on the LinkML RDF/OWL path.
@@ -2020,18 +2036,17 @@ class ConceptStatus(EnumDefinitionImpl):
 
     _defn = EnumDefinition(
         name="ConceptStatus",
-        description="""Lifecycle status of a concept (OKF v0.2 §5.4). Absent means stable. Each value maps to a real IRI in the ADMS status controlled vocabulary (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for adms:status). On the flat-context path the value serializes as a text literal — sanctioned usage of schema:creativeWorkStatus, which is deliberately text-valued; the IRIs surface on the LinkML RDF/OWL path.""",
+        description="""Lifecycle status of a concept (OKF v0.3 §5.4). Absent means stable. Each value maps to a real IRI in the ADMS status controlled vocabulary (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for adms:status). On the flat-context path the value serializes as a text literal — sanctioned usage of schema:creativeWorkStatus, which is deliberately text-valued; the IRIs surface on the LinkML RDF/OWL path.""",
     )
 
 class ParameterType(EnumDefinitionImpl):
     """
-    Datatypes for Attested Computation parameters. The permissible values mirror FieldType's authoring surface exactly
-    (one datatype vocabulary for authors), but the meanings deliberately diverge: ParameterType values are written
-    under the `type` key, whose flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS
-    rather than an XSD datatype — `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a
-    class of literals), while `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value
-    space is carried as an annotation and asserted in the generated ontology, where every Parameter-kind class is
-    declared a subclass of lokf:Parameter.
+    Common datatypes for Attested Computation parameters. ParameterType values are written under the `type` key, whose
+    flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS rather than an XSD datatype
+    — `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a class of literals), while
+    `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value space is carried as an
+    annotation and asserted in the generated ontology, where every Parameter-kind class is declared a subclass of
+    lokf:Parameter.
     """
     string = PermissibleValue(
         text="string",
@@ -2048,6 +2063,9 @@ class ParameterType(EnumDefinitionImpl):
     date = PermissibleValue(
         text="date",
         meaning=LOKF["DateParameter"])
+    timestamp = PermissibleValue(
+        text="timestamp",
+        meaning=LOKF["DatetimeParameter"])
     datetime = PermissibleValue(
         text="datetime",
         meaning=LOKF["DatetimeParameter"])
@@ -2063,7 +2081,7 @@ class ParameterType(EnumDefinitionImpl):
 
     _defn = EnumDefinition(
         name="ParameterType",
-        description="""Datatypes for Attested Computation parameters. The permissible values mirror FieldType's authoring surface exactly (one datatype vocabulary for authors), but the meanings deliberately diverge: ParameterType values are written under the `type` key, whose flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS rather than an XSD datatype — `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a class of literals), while `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value space is carried as an annotation and asserted in the generated ontology, where every Parameter-kind class is declared a subclass of lokf:Parameter.""",
+        description="""Common datatypes for Attested Computation parameters. ParameterType values are written under the `type` key, whose flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS rather than an XSD datatype — `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a class of literals), while `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value space is carried as an annotation and asserted in the generated ontology, where every Parameter-kind class is declared a subclass of lokf:Parameter.""",
     )
 
 class HttpMethod(EnumDefinitionImpl):
@@ -2224,6 +2242,9 @@ slots.dependsOn = Slot(uri=DCTERMS.requires, name="dependsOn", curie=DCTERMS.cur
 
 slots.derivedFrom = Slot(uri=PROV.wasDerivedFrom, name="derivedFrom", curie=PROV.curie('wasDerivedFrom'),
                    model_uri=LOKF.derivedFrom, domain=None, range=Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]])
+
+slots.superseded_by = Slot(uri=DCTERMS.isReplacedBy, name="superseded_by", curie=DCTERMS.curie('isReplacedBy'),
+                   model_uri=LOKF.superseded_by, domain=None, range=Optional[Union[str, ConceptId]])
 
 slots.isReplacedBy = Slot(uri=DCTERMS.isReplacedBy, name="isReplacedBy", curie=DCTERMS.curie('isReplacedBy'),
                    model_uri=LOKF.isReplacedBy, domain=None, range=Optional[Union[Union[str, ConceptId], list[Union[str, ConceptId]]]])
@@ -2414,7 +2435,7 @@ slots.refuted = Slot(uri=LOKF.refuted, name="refuted", curie=LOKF.curie('refuted
 
 slots.by = Slot(uri=PROV.wasAssociatedWith, name="by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.by, domain=None, range=Optional[str],
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
 
 slots.at = Slot(uri=PROV.endedAtTime, name="at", curie=PROV.curie('endedAtTime'),
                    model_uri=LOKF.at, domain=None, range=Optional[Union[str, XSDDateTime]])
@@ -2453,7 +2474,10 @@ slots.source__id = Slot(uri=SCHEMA.identifier, name="source__id", curie=SCHEMA.c
                    model_uri=LOKF.source__id, domain=None, range=Optional[str])
 
 slots.parameter__type = Slot(uri=RDF.type, name="parameter__type", curie=RDF.curie('type'),
-                   model_uri=LOKF.parameter__type, domain=None, range=Optional[Union[str, "ParameterType"]])
+                   model_uri=LOKF.parameter__type, domain=None, range=str)
+
+slots.KnowledgeBundle_license = Slot(uri=SCHEMA.license, name="KnowledgeBundle_license", curie=SCHEMA.curie('license'),
+                   model_uri=LOKF.KnowledgeBundle_license, domain=KnowledgeBundle, range=Optional[str])
 
 slots.Metric_unit = Slot(uri=SCHEMA.unitText, name="Metric_unit", curie=SCHEMA.curie('unitText'),
                    model_uri=LOKF.Metric_unit, domain=Metric, range=Optional[str])
@@ -2495,23 +2519,26 @@ slots.Exclusion_resource = Slot(uri=SCHEMA.url, name="Exclusion_resource", curie
 
 slots.Exclusion_by = Slot(uri=PROV.wasAssociatedWith, name="Exclusion_by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.Exclusion_by, domain=Exclusion, range=Optional[str],
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
 
 slots.Generation_by = Slot(uri=PROV.wasAssociatedWith, name="Generation_by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.Generation_by, domain=Generation, range=str,
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
 
 slots.Revision_by = Slot(uri=PROV.wasAssociatedWith, name="Revision_by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.Revision_by, domain=Revision, range=str,
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
 
 slots.Verification_by = Slot(uri=PROV.wasAssociatedWith, name="Verification_by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.Verification_by, domain=Verification, range=str,
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
+
+slots.Verification_at = Slot(uri=PROV.endedAtTime, name="Verification_at", curie=PROV.curie('endedAtTime'),
+                   model_uri=LOKF.Verification_at, domain=Verification, range=Union[str, XSDDateTime])
 
 slots.Refutation_by = Slot(uri=PROV.wasAssociatedWith, name="Refutation_by", curie=PROV.curie('wasAssociatedWith'),
                    model_uri=LOKF.Refutation_by, domain=Refutation, range=str,
-                   pattern=re.compile(r'^(human|process):\S+$|^[^\s/]+/[^\s/]+$'))
+                   pattern=re.compile(r'^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'))
 
 slots.Refutation_reason = Slot(uri=LOKF.reason, name="Refutation_reason", curie=LOKF.curie('reason'),
                    model_uri=LOKF.Refutation_reason, domain=Refutation, range=str)

@@ -1,12 +1,8 @@
 """Graph and search projections of a bundle, derived without rdflib.
 
-The knowledge-graph page and JSON-LD blocks in the docs are built in a CI
-environment that has neither ``rdflib`` nor the installed ``lokf`` package, so
-everything here is derived from concept frontmatter and the :class:`Vocabulary`
-alone. :func:`to_cytoscape` projects typed relations to edges (RDF predicates
-from typed relation slots and reified ``relations`` entries, never plain
-markdown body links); :func:`dataset_search_jsonld` emits schema.org
-``Dataset`` documents for Google Dataset Search.
+The graph combines LOKF relation fields and OKF links to concepts.
+:func:`dataset_search_jsonld` emits schema.org Dataset documents for
+Google Dataset Search.
 """
 from __future__ import annotations
 
@@ -23,8 +19,8 @@ def _aslist(value) -> list:
 def to_cytoscape(bundle, vocab=None) -> dict:
     """Bundle as cytoscape.js ``elements`` (nodes + typed-relation edges).
 
-    Nodes are the bundle's concepts; edges are RDF predicates drawn from each
-    concept's typed relation slots and reified ``relations`` entries. Local
+    Nodes are the bundle's concepts. Edges come from Markdown links, OKF path
+    fields, typed relation slots and reified ``relations`` entries. Local
     targets become display edges; ``external_edges`` keeps typed links to
     resources outside the bundle for concept pages without adding phantom
     nodes to the graph canvas.
@@ -61,14 +57,17 @@ def to_cytoscape(bundle, vocab=None) -> dict:
     edges: dict[tuple[str, str, str], dict] = {}
     external_edges: dict[tuple[str, str, str], dict] = {}
     for source, c in iris.items():
+        doc = bundle.projected_doc(c)
         # (predicate CURIE, relation name, target-ref, reified?) per concept
         assertions: list[tuple[str, str, str, bool]] = []
         for name, rel in vocab.relation_slots.items():
-            if name in c.data:
+            if name in doc:
                 predicate = vocab.compact(rel.uri)
-                for target in _aslist(c.data[name]):
+                for target in _aslist(doc[name]):
                     assertions.append((predicate, name, target, False))
-        for entry in _aslist(c.data.get("relations")):
+        if "superseded_by" not in vocab.relation_slots and isinstance(doc.get("superseded_by"), str):
+            assertions.append(("dcterms:isReplacedBy", "superseded_by", doc["superseded_by"], False))
+        for entry in _aslist(doc.get("relations")):
             if not isinstance(entry, dict):
                 continue  # malformed entry (scalar); validation reports it
             name = entry.get("predicate")
@@ -192,14 +191,14 @@ def dataset_search_jsonld(bundle, vocab=None) -> list[dict]:
         if c.type not in dataset_types:
             continue
         iri = bundle.iri(c)
-        url = c.data.get("resource")
+        url = bundle.projected_doc(c).get("resource")
         doc = {
             "@context": "https://schema.org/",
             "@type": "Dataset",
             "@id": iri,
             "name": c.title,
             "description": c.data.get("description"),
-            "url": bundle.resolve(str(url)) if url else iri,
+            "url": url or iri,
             "keywords": c.data.get("tags"),
             "isPartOf": [bundle.resolve(str(v)) for v in _aslist(c.data.get("isPartOf"))],
             "hasPart": [bundle.resolve(str(v)) for v in _aslist(c.data.get("hasPart"))],

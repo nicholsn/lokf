@@ -8,6 +8,9 @@ import re
 import stat
 import sys
 from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote, urlsplit
+
+from lokf.paths import legacy_paths, local_path
 
 
 def resource_root(bundle_dir: Path) -> Path:
@@ -17,7 +20,7 @@ def resource_root(bundle_dir: Path) -> Path:
                 bundle_dir.parent)
 
 
-def kind_of(value: str, source: bool = True) -> str:
+def kind_of(value: str, source: bool = True, *, uri_reference: bool = False) -> str:
     """How a resource value is read, for the passes that check local resources.
 
     ``uri``: a URI or CURIE, never fetched. ``scope``: a prose scope
@@ -27,6 +30,8 @@ def kind_of(value: str, source: bool = True) -> str:
     Windows only. ``pattern``: a glob a source or exclusion may name.
     ``path``: anything else, resolved inside the resource root.
     """
+    if value.startswith('//'):
+        return 'uri'
     windows_path = bool(PureWindowsPath(value).drive)
     if not windows_path and re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', value):
         return 'uri'
@@ -35,7 +40,8 @@ def kind_of(value: str, source: bool = True) -> str:
         return 'scope'
     if windows_path and os.name != 'nt':
         return 'windows'
-    if source and any(c in value for c in '*?['):
+    pattern_path = value.partition('?')[0].partition('#')[0] if uri_reference else value
+    if source and any(c in pattern_path for c in '*?['):
         return 'pattern'
     return 'path'
 
@@ -46,7 +52,7 @@ def check_resources(bundle, root: Path):
         yield severity, message
 
 
-def _glob_matches(root, pattern, errors):
+def _glob_matches(root, pattern, errors, boundary=None):
     """Expand only matching branches, retaining scan errors that Path.glob suppresses."""
     parts = Path(pattern).parts
     if sys.version_info < (3, 13) and any('**' in part and part != '**' for part in parts):
@@ -78,6 +84,9 @@ def _glob_matches(root, pattern, errors):
             if not any(c in part for c in '*?['):
                 pending.append((path / part, i + 1))
                 continue
+            if boundary is not None and not path.resolve().is_relative_to(boundary):
+                yield path  # reported by _inspect_resource, without scanning it
+                continue
             with os.scandir(path) as entries:
                 if part == '**':
                     pending.append((path, i + 1))  # zero directories
@@ -93,6 +102,18 @@ def _glob_matches(root, pattern, errors):
             continue  # This branch cannot match.
         except OSError as exc:
             errors.append(exc)
+
+
+def checked_path(bundle, concept, value, root):
+    """Path for an explicit local check; legacy LOKF also supported repo-root paths."""
+    path = local_path(bundle, concept, value)
+    if legacy_paths(bundle):
+        if path is None or (not value.startswith("/") and not path.exists()):
+            # Preserve the historical opt-in check against --root for old bundles.
+            return (root / unquote(urlsplit(value).path)).resolve()
+    if path is None:
+        raise ValueError(f"external or excluded path outside resource root {bundle.root}")
+    return path
 
 
 def _inspect_resource(root, path):
@@ -115,10 +136,18 @@ def resource_findings(bundle, root: Path, stats: dict | None = None):
     absolute path to be unambiguously local. Concept resource values are always identifiers or
     paths. Resolve symlinks before enforcing containment under the root.
     """
-    root = root.resolve()
+    legacy = legacy_paths(bundle)
+    root = root.resolve() if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         values = [('resource', '/resource', concept.data.get('resource'), False)]
+        for name in ('computation', 'superseded_by'):
+            if name != 'superseded_by' or concept.data.get('status') == 'deprecated':
+                values.append((name, '/' + name, concept.data.get(name), False))
+        for name in ('executor', 'attester'):
+            obj = concept.data.get(name)
+            if isinstance(obj, dict):
+                values.append((f'{name}.resource', f'/{name}/resource', obj.get('resource'), False))
         # An exclusion names a material as a source does, scope descriptions included.
         for field in ('sources', 'exclusions'):
             values.extend((f'{field}[{i}].resource', f'/{field}/{i}/resource', entry.get('resource'), True)
@@ -128,7 +157,7 @@ def resource_findings(bundle, root: Path, stats: dict | None = None):
             if not isinstance(value, str) or not value:
                 continue  # Shape and required fields are checked by the schema.
             label = f'{bundle.iri(concept)}: `{key}`'
-            kind = kind_of(value, source)
+            kind = kind_of(value, source, uri_reference=not legacy)
             if kind == 'uri':
                 remote += 1
                 continue  # URI or CURIE, including explicitly scoped identifiers.
@@ -142,12 +171,17 @@ def resource_findings(bundle, root: Path, stats: dict | None = None):
                 yield 'resource.path', where, pointer, 'ERROR', f'{label} uses a Windows path that cannot be checked on this platform: {value!r}'
                 continue
             pattern = kind == 'pattern'
-            if pattern and (Path(value).anchor or value.startswith('\\') or '..' in Path(value).parts):
+            search_root, pattern_value = root, value
+            if pattern and not legacy:
+                search_root = root if value.startswith('/') else concept.path.parent.resolve()
+                pattern_value = value.lstrip('/')
+            if pattern and (Path(pattern_value).anchor or value.startswith('\\') or '..' in Path(value).parts):
                 yield 'resource.path', where, pointer, 'ERROR', f'{label} is a pattern reaching outside resource root {root}: {value!r}'
                 continue
             errors = []
             try:
-                paths = sorted(_glob_matches(root, value, errors)) if pattern else [root / value]
+                paths = (sorted(_glob_matches(search_root, pattern_value, errors, root)) if pattern else
+                         [checked_path(bundle, concept, value, root)])
                 if not paths and not errors:
                     yield 'resource.path', where, pointer, 'ERROR', f'{label} matches no file or directory: {value!r} (under {root})'
                 for path in paths:
@@ -158,6 +192,8 @@ def resource_findings(bundle, root: Path, stats: dict | None = None):
                         continue
                     if problem:
                         yield 'resource.path', where, pointer, 'ERROR', f'{label} {problem}'
+            except OSError as exc:
+                errors.append(exc)
             except (RuntimeError, ValueError) as exc:
                 yield 'resource.path', where, pointer, 'ERROR', f'{label} cannot resolve {value!r}: {exc}'
             incomplete = False

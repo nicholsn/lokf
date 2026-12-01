@@ -1,6 +1,6 @@
 ---
-lokf_version: "0.2"
-okf_version: "0.2"
+lokf_version: "0.3"
+okf_version: "0.3"
 base_iri: https://acme.example/knowledge/
 context: https://w3id.org/lokf/context.jsonld
 title: Acme Knowledge Bundle

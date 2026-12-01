@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getCollection } from 'astro:content';
+import { getCollection, render } from 'astro:content';
 import config from '../../site.config.mjs';
 import { checkSectionRoutes } from '../lib/schema-browser';
 import { loadViews } from '../lib/view-data';
@@ -8,29 +8,29 @@ import { loadViews } from '../lib/view-data';
 /**
  * A section's `index.md` (OKF §3) is its authored guide, as the root one is
  * the home page's. Each is published at its directory's address, unless a
- * concept already has that address. Read as Markdown modules, not a content
- * collection, so a bundle without sections builds without warnings.
+ * concept already has that address.
  */
 export async function getStaticPaths() {
-  const [entries, navigation] = await Promise.all([getCollection('knowledge'), loadViews()]);
+  const [entries, guides, navigation] = await Promise.all([
+    getCollection('knowledge'), getCollection('editorial'), loadViews(),
+  ]);
   const concepts = new Set(entries.map(entry => entry.id));
-  const guides = import.meta.glob<any>('/knowledge/**/index.md', { eager: true });
-  const sections = Object.entries(guides)
-    .map(([file, guide]) => ({ section: file.replace(/^\/knowledge\//, '').replace(/\/?index\.md$/, ''), guide }))
-    .filter(({ section }) => section && !concepts.has(section));
+  const sections = guides.filter(guide => guide.id.endsWith('/index'))
+    .map(guide => ({ section: guide.id.slice(0, -'/index'.length), guide }))
+    .filter(({ section }) => !concepts.has(section));
   checkSectionRoutes(sections.map(({ section }) => section), navigation.pages.keys(), config.schemaBrowser === true);
   return sections.map(({ section, guide }) => ({ params: { section }, props: { section, guide } }));
 }
 
 const { section, guide } = Astro.props;
-const { Content } = guide;
+const { Content } = await render(guide);
 // The body's leading `# Heading` names the section; the layout prints it
-const heading = /^\s*#[ \t]+(.+)/.exec(guide.rawContent?.() ?? '')?.[1]?.trim();
+const heading = /^\s*#[ \t]+(.+)/.exec(guide.body ?? '')?.[1]?.trim();
 const last = section.split('/').at(-1) ?? section;
-const title = guide.frontmatter?.title ?? heading ?? last.replace(/[-_]+/g, ' ').replace(/^./, (c: string) => c.toUpperCase());
+const title = guide.data.title ?? heading ?? last.replace(/[-_]+/g, ' ').replace(/^./, (c: string) => c.toUpperCase());
 ---
 
-<Base title={`${title} — __KB_TITLE__`} description={guide.frontmatter?.description ?? `${title}, a section of __KB_TITLE__.`}>
+<Base title={`${title} — __KB_TITLE__`} description={guide.data.description ?? `${title}, a section of __KB_TITLE__.`}>
   <h1>{title}</h1>
   <article class="editorial"><Content /></article>
 </Base>

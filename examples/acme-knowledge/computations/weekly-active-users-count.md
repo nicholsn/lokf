@@ -8,10 +8,10 @@ runtime: bigquery
 parameters:
   - { name: week_end, type: date, required: true }
 executor:
-  resource: references/skills/run-on-bq.md
+  resource: /references/skills/run-on-bq.md
   receipt: [job_id, executed_sql, result]
 attester:
-  resource: references/attesters/sql_equality.py
+  resource: /references/attesters/sql_equality.py
 generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-28T14:00:00Z }
 verified: { by: "human:jsmith@acme", at: 2026-07-01T09:00:00Z }
 status: stable
@@ -32,10 +32,12 @@ relatedTo:
 
 # Computation
 
-    SELECT COUNT(DISTINCT user_id) AS wau
-    FROM `acme.events.user_events`
-    WHERE event_name IN UNNEST(@qualifying_events)
-      AND DATE(event_ts) BETWEEN DATE_SUB(@week_end, INTERVAL 6 DAY) AND @week_end
+```sql
+SELECT COUNT(DISTINCT user_id) AS wau
+FROM `acme.events.user_events`
+WHERE event_name IN UNNEST(@qualifying_events)
+  AND DATE(event_ts) BETWEEN DATE_SUB(@week_end, INTERVAL 6 DAY) AND @week_end
+```
 
 The computation binds only the declared parameters; qualifying events are
 fixed by the metric definitions RFC.[^metric-defs-rfc] Backs the

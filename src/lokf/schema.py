@@ -157,7 +157,7 @@ def load_context(path: str | pathlib.Path | None = None) -> dict:
 _PARAMETER_KINDS = {
     "string": "StringParameter", "integer": "IntegerParameter",
     "number": "NumberParameter", "boolean": "BooleanParameter",
-    "date": "DateParameter", "datetime": "DatetimeParameter",
+    "date": "DateParameter", "datetime": "DatetimeParameter", "timestamp": "DatetimeParameter",
     "time": "TimeParameter", "uri": "UriParameter", "json": "JsonParameter",
 }
 
@@ -187,6 +187,13 @@ def authoring_context(context: dict) -> dict:
     # IRI in predicate position. LOKF declares none, so its context is unchanged.
     for value, cls in _PARAMETER_KINDS.items():
         ctx.setdefault(value, {"@id": f"https://w3id.org/lokf/{cls}"})
+    # Inside a parameter, "timestamp" is a kind even though the top-level
+    # timestamp field maps to schema:dateModified. Keep domain slots outside
+    # this nested context intact as well.
+    if isinstance(ctx.get("parameters"), dict):
+        ctx["parameters"] = {**ctx["parameters"], "@context": {
+            value: f"https://w3id.org/lokf/{cls}" for value, cls in _PARAMETER_KINDS.items()
+        }}
     # A checksum's `algorithm` names the SPDX individual DCAT 3 expects, not a
     # string. Its terms are scoped to that key, so the bare names stay plain
     # words everywhere else in a concept.

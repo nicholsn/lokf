@@ -66,12 +66,18 @@ def verify(site: Path, base: str) -> None:
           {node["id"] for node in nodes.values()}, "built graph differs from toolkit export")
     for concept_id, node in nodes.items():
         check(node["href"] == url(f"/{concept_id}"), f"wrong graph link for {concept_id}")
-    check(len(graph["edges"]) == len(raw["edges"]) == 1, "starter typed relation missing")
-    relation = graph["edges"][0]["data"]
-    check(relation["slot"] == "measures" and relation["predicate"] == "lokf:measures",
-          "starter relation lost its typed predicate")
-    check({relation["source"], relation["target"]} ==
-          {node["id"] for node in nodes.values()}, "starter relation endpoints changed")
+    metric = nodes["metrics/weekly-active-users"]["id"]
+    term = nodes["glossary/active-user"]["id"]
+    expected_edges = {(metric, "lokf:measures", term), (metric, "dcterms:relation", term)}
+
+    def check_starter_edges(payload):
+        rows = [edge["data"] for edge in payload["edges"]]
+        check(len(rows) == len(expected_edges) and
+              {(row["source"], row["predicate"], row["target"]) for row in rows} == expected_edges,
+              "starter graph must contain the typed measures relation and the Markdown link")
+
+    check_starter_edges(graph)
+    check_starter_edges(raw)
 
     jsonld = read_json(dist / "graph.jsonld")
     check({item["id"] for item in jsonld["@graph"]} ==
@@ -82,8 +88,9 @@ def verify(site: Path, base: str) -> None:
           "graph navigation index is incomplete")
     for concept_id in concept_ids:
         scope = read_json(dist / f"graph-data/{concept_id}/1.json")
-        check(scope["scope"]["id"] == concept_id and len(scope["nodes"]) == 2 and
-              len(scope["edges"]) == 1, f"wrong bounded graph scope for {concept_id}")
+        check(scope["scope"]["id"] == concept_id and len(scope["nodes"]) == 2,
+              f"wrong bounded graph scope for {concept_id}")
+        check_starter_edges(scope)
 
     search = read_json(dist / "search-index.json")
     check({doc["concept_id"] for doc in search["documents"]} == concept_ids,
@@ -118,7 +125,7 @@ def verify(site: Path, base: str) -> None:
               "a scaffold without a view manifest generated a metrics view")
     graph_page = (dist / "graph/index.html").read_text(encoding="utf-8")
     search_page = (dist / "search/index.html").read_text(encoding="utf-8")
-    check("Every markdown file" in home and "Browse concepts" in home,
+    check("Typed Markdown files" in home and "Browse concepts" in home,
           "home page lost the authored introduction or concept browser")
     for path in ("/search", "/graph"):
         check(f'href="{url(path)}"' in home, f"home page lacks {path} navigation")
@@ -145,7 +152,7 @@ def verify(site: Path, base: str) -> None:
                 ("graph.json", "graph-index.json", "search-index.json")}
     total = sum(path.stat().st_size for path in dist.rglob("*") if path.is_file())
     print(f"verified {site.name} at {base or '/'}: "
-          f"{len(graph['nodes'])} concepts, {len(graph['edges'])} typed relation; "
+          f"{len(graph['nodes'])} concepts, {len(graph['edges'])} relations; "
           f"payloads {payloads}, total static bytes {total}")
 
 

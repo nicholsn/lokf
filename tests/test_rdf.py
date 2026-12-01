@@ -37,9 +37,9 @@ def test_graph_of_single_file_has_wau_subject_and_relations():
 
 
 def test_graph_of_bundle_dir_triple_count():
-    """The whole acme bundle projects to exactly 157 triples."""
+    """The whole acme bundle projects to exactly 167 triples."""
     g = rdf.graph_of(BUNDLE)
-    assert len(g) == 157
+    assert len(g) == 167
 
 
 def test_unknown_type_projects_as_concept_and_keeps_its_spelling(tmp_path):
@@ -314,7 +314,7 @@ def test_exclusions_project_apart_from_sources(tmp_path):
     assert (excluded, URIRef(lokf + "reason"), Literal("behavioural tests")) in g
     assert (excluded, URIRef("http://www.w3.org/ns/prov#wasAssociatedWith"), Literal("human:jsmith")) in g
     based_on = {str(g.value(o, URIRef(sdo + "url"))) for o in g.objects(concept, URIRef(sdo + "isBasedOn"))}
-    assert based_on == {"docs/a.md"}
+    assert based_on == {"https://ex.org/kb/docs/a.md"}
 
 
 def test_distribution_checksum_projects_as_dcat_3(tmp_path):

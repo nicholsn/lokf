@@ -13,6 +13,7 @@ from mcp.client.stdio import stdio_client
 from typer.testing import CliRunner
 
 from lokf.cli import app
+from lokf.model import load_bundle
 from lokf.validation import validate_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -220,7 +221,7 @@ def test_partial_bundle_scan_cannot_certify_content(tmp_path):
     (tmp_path / "index.md").write_text("---\ntitle: KB\nbase_iri: https://example.org/kb/\n---\n")
     (nested / "untyped.md").write_text("---\ntitle: Pat\n---\n")
     original = validate_bundle(tmp_path).as_dict()
-    assert original["outcome"] == "invalid" and original["concept_count"] == 1
+    assert original["outcome"] == "valid" and original["concept_count"] == 0
     assert original["diagnostics"][0]["field"] == "/type"
     with without_directory_access(nested):
         partial = validate_bundle(tmp_path)
@@ -283,8 +284,8 @@ def test_authored_event_paths_and_missing_type(project):
     assert {(d["document"], d["field"]) for d in report.diagnostics if d["code"] == "schema.format"} == {
         (f"{name}.md", f"/{slot}{index}/at")
         for name, index in [("mapping", ""), ("list", "/0")] for slot in ["verified", "refuted"]}
-    assert any(d["document"] == "untyped.md" and d["field"] == "/type" and d["code"] == "schema.required"
-               for d in report.diagnostics)
+    assert any(d["document"] == "untyped.md" and d["field"] == "/type" and d["code"] == "document.nonconcept"
+               and d["severity"] == "warning" for d in report.diagnostics)
 
 
 def test_bom_keeps_yaml_source_line(project):
@@ -344,3 +345,62 @@ def test_generated_views_are_released_across_schema_edits(project, monkeypatch):
     gc.collect()
     assert cache().currsize == before
     assert views and all(ref() is None for ref in views)
+
+
+def test_plain_okf_profile_accepts_extensions_and_warns_about_ignored_entries(tmp_path):
+    (tmp_path / "index.md").write_text('---\nokf_version: "0.3"\nlicense: MIT OR BSD-2-Clause\nx-team: [a]\n---\n')
+    (tmp_path / "README.md").write_text("# Team handbook\n")
+    (tmp_path / "example.md").write_text("""---
+type: Unregistered
+tags: early,late
+description: null
+x-private: {null_value: null}
+sources: {resource: ref.txt, x-private: {at: 2026-01-02}}
+verified: {by: 'human:a'}
+parameters: [{name: ignored}, {name: p, type: native-type}]
+status: unlisted
+---
+""")
+    report = validate_bundle(tmp_path)
+    assert report.open_okf and report.outcome == "valid" and report.concept_count == 1
+    fields = {d["field"] for d in report.diagnostics}
+    assert {"/type", "/verified/at", "/parameters/0/type", "/status"} == fields
+    data = load_bundle(tmp_path).concepts[0].data
+    assert "description" not in data and "verified" not in data
+    assert data["x-private"] == {"null_value": None}
+    assert data["parameters"] == [{"name": "p", "type": "native-type", "required": False}]
+    assert data["tags"] == ["early,late"]
+    result = CliRunner().invoke(app, ["validate", str(tmp_path)])
+    assert result.exit_code == 0 and "against OKF 0.3" in result.output
+    # Selecting a producer vocabulary still enforces its requirements.
+    assert validate_bundle(tmp_path, schema=ROOT / "lokf.yaml").outcome == "invalid"
+
+
+def test_declared_03_reserved_files_reject_frontmatter(tmp_path):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (tmp_path / "index.md").write_text('---\nokf_version: "0.3"\n---\n')
+    for name in ("index.md", "log.md"):
+        (nested / name).write_text("---\ntype: Note\n---\n# Section\n")
+    report = validate_bundle(tmp_path)
+    assert report.concept_count == 0 and report.outcome == "invalid"
+    assert {d["document"] for d in report.diagnostics} == {"nested/index.md", "nested/log.md"}
+
+
+def test_lokf_version_alone_selects_okf_03_rules_and_strict_validation(tmp_path):
+    from lokf.paths import local_path
+
+    (tmp_path / "index.md").write_text('---\nlokf_version: "0.3"\nbase_iri: https://example.org/k/\ntitle: KB\n---\n')
+    (tmp_path / "source.txt").write_text("Evidence.")
+    section = tmp_path / "nested"
+    section.mkdir()
+    (section / "term.md").write_text("---\ntype: Metric\nresource: source.txt\n---\n")
+    (section / "legacy.md").write_text("\n---\ntype: Metric\n---\n")
+    (section / "index.md").write_text("---\ntitle: Section\n---\n")
+    bundle = load_bundle(tmp_path)
+    term, = bundle.concepts
+    assert term.concept_id == "nested/term"
+    assert local_path(bundle, term, "source.txt") == section / "source.txt"
+    report = validate_bundle(tmp_path)
+    assert not report.open_okf and report.outcome == "invalid"
+    assert any(d["code"] == "index.frontmatter" for d in report.diagnostics)

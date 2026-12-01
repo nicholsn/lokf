@@ -10,27 +10,18 @@ from __future__ import annotations
 
 import io
 import pathlib
-import posixpath
 import re
 from dataclasses import dataclass
 
+from markdown_it import MarkdownIt
+
 from lokf.model import Bundle, Concept
-from lokf.parse import split_frontmatter
+from lokf.paths import concept_target
+from lokf.parse import frontmatter_yaml, split_frontmatter
 from lokf.schema import Relation, Vocabulary, vocabulary
 
-# Markdown inline link [text](target); the lookbehind skips images. The
-# target is either angle-bracketed (group 2, may contain spaces) or bare
-# (group 3); an optional quoted title after the target is matched but
-# excluded — use _link_target() to read the target.
-_LINK_RE = re.compile(
-    r"(?<!!)\[([^\]]+)\]"  # [text]
-    r"\(\s*"
-    r"(?:<([^<>\n]*)>|([^)\s]+))"  # <target> | target
-    r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?"  # optional "Title" / 'Title'
-    r"\s*\)"
-)
+_MARKDOWN = MarkdownIt("commonmark", {"store_labels": True}).enable("table")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
-_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 
 # Cue-phrase heuristics, in match-priority order: (regex, relation name,
 # base confidence). The first row whose regex matches the link's sentence
@@ -92,84 +83,54 @@ class Proposal:
     target_iri: str  # resolved at propose() time; apply() writes exactly this
 
 
-def _link_target(m: re.Match) -> str:
-    """The target of a :data:`_LINK_RE` match (angle-bracketed or bare)."""
-    target = m.group(2)
-    return m.group(3) if target is None else target
-
-
-def _mask_code(text: str) -> str:
-    """Blank out fenced code blocks and inline code spans, preserving offsets."""
-    out, fence = [], None
-    for line in text.splitlines(keepends=True):
-        stripped = line.lstrip()
-        marker = stripped[:3]
-        if fence is None and marker in ("```", "~~~"):
-            fence = marker
-        elif fence is not None:
-            if stripped.startswith(fence):
-                fence = None
-            out.append(_blank(line))
-            continue
-        out.append(_blank(line) if fence is not None else line)
-    masked = "".join(out)
-    return _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), masked)
-
-
-def _blank(line: str) -> str:
-    content = line.rstrip("\n")
-    return " " * len(content) + line[len(content):]
-
-
-def _sentence_at(text: str, pos: int) -> str:
-    """The prose sentence (link markup flattened) around offset ``pos``."""
-    prev_break = text.rfind("\n\n", 0, pos)
-    para_start = prev_break + 2 if prev_break != -1 else 0
-    para_end = text.find("\n\n", pos)
-    para_end = len(text) if para_end == -1 else para_end
-    start, end = para_start, para_end
-    for m in _SENTENCE_SPLIT_RE.finditer(text, para_start, para_end):
-        if m.end() <= pos:
-            start = m.end()
-        elif m.start() >= pos:
-            end = m.start()
-            break
-    sentence = _LINK_RE.sub(lambda m: m.group(1), text[start:end])
-    return " ".join(sentence.split())
-
-
-def _resolve_target(concept: Concept, bundle: Bundle, raw: str) -> Concept | None:
-    """Resolve a link target to a bundle concept, or None."""
-    target = raw.split("#", 1)[0]
-    if not target:
-        return None
-    found = bundle.get(target)
-    if found is not None or target.startswith(("http://", "https://", "urn:", "/")):
-        return found
-    joined = posixpath.normpath(
-        posixpath.join(posixpath.dirname(concept.concept_id), target)
-    )
-    return bundle.get(joined) if not joined.startswith("..") else None
-
-
 def extract_links(concept: Concept, bundle: Bundle) -> list[Link]:
-    """Markdown prose links in ``concept.body`` (code blocks/spans excluded)."""
-    masked = _mask_code(concept.body)
-    return [
-        Link(
-            text=m.group(1),
-            target_raw=_link_target(m),
-            target=_resolve_target(concept, bundle, _link_target(m)),
-            sentence=_sentence_at(masked, m.start()),
-        )
-        for m in _LINK_RE.finditer(masked)
-    ]
+    """Inline and reference-style Markdown links with their surrounding sentences."""
+    links = []
+    if "[" not in concept.body:
+        return links
+    # GFM tables contain normal inline link tokens, including reference links.
+    for block in _MARKDOWN.parse(concept.body):
+        if block.type != "inline":
+            continue
+        text = ""
+        pending = []
+        for token in block.children or []:
+            if (token.type == "link_open" and token.markup != "autolink"
+                    and not token.meta.get("label", "").startswith("^")):
+                pending.append((len(text), token.attrGet("href"), None))
+            elif token.type == "link_close" and pending and pending[-1][2] is None:
+                start, href, _ = pending[-1]
+                pending[-1] = (start, href, text[start:])
+            elif token.type in ("text", "code_inline", "image"):
+                text += token.content
+            elif token.type in ("hardbreak", "softbreak"):
+                text += " "
+        for start, href, label in pending:
+            if href is None or label is None:
+                continue
+            sentence_start, sentence_end = 0, len(text)
+            for boundary in _SENTENCE_SPLIT_RE.finditer(text):
+                if boundary.end() <= start:
+                    sentence_start = boundary.end()
+                elif boundary.start() >= start:
+                    sentence_end = boundary.start()
+                    break
+            sentence = " ".join(text[sentence_start:sentence_end].split())
+            target = concept_target(bundle, concept, href, path_field=False)
+            links.append(Link(label, href, target, sentence))
+    return links
 
 
 def _asserted_iris(concept: Concept, bundle: Bundle, vocab: Vocabulary, slots: dict[str, bool]) -> set[str]:
     """Target IRIs already asserted in frontmatter (slots + reified relations)."""
     iris = set()
     for name in slots:
+        if name == "superseded_by":
+            replacement = (concept_target(bundle, concept, concept.data.get(name))
+                           if concept.data.get("status") == "deprecated" else None)
+            if replacement:
+                iris.add(bundle.iri(replacement))
+            continue
         for value in concept.reference_values(name):
             if isinstance(value, str):
                 iris.add(bundle.resolve(vocab.expand(value)))
@@ -288,9 +249,7 @@ def proposal_row(proposal: Proposal, applied_ids: set[int] | None = None) -> dic
 
 
 def _rt_yaml():
-    from ruamel.yaml import YAML
-
-    y = YAML()
+    y = frontmatter_yaml(round_trip=True)
     y.preserve_quotes = True
     y.width = 100000
     y.indent(mapping=2, sequence=4, offset=2)
@@ -308,8 +267,6 @@ def apply(proposals: list[Proposal], min_confidence: float = 0.0) -> list[Propos
     whole body after its closing one) is preserved byte-for-byte, and the block
     keeps the line endings it had.
     """
-    from ruamel.yaml.comments import CommentedMap
-
     by_path: dict[pathlib.Path, list[Proposal]] = {}
     for p in proposals:
         if p.confidence >= min_confidence:
@@ -326,9 +283,10 @@ def apply(proposals: list[Proposal], min_confidence: float = 0.0) -> list[Propos
         eol = "\r\n" if "\r\n" in front else "\r" if "\r" in front else "\n"
         # A comment keeps the line break it was read with, so read only "\n".
         fm = yaml_rt.load(front.replace("\r\n", "\n").replace("\r", "\n"))
-        if fm is None:  # empty frontmatter block
-            fm = CommentedMap()
-        changed = False
+        if not isinstance(fm, dict) or not isinstance(fm.get("type"), str) or not fm["type"].strip():
+            continue  # A proposal's source may have become a non-concept since discovery.
+        existing_keys = set(fm)
+        changed_keys = set()
         for p in batch:
             iri = p.target_iri
             if p.relation.is_slot:
@@ -350,12 +308,18 @@ def apply(proposals: list[Proposal], min_confidence: float = 0.0) -> list[Propos
                     continue
                 relations.append(entry)
             applied.append(p)
-            changed = True
-        if changed:
+            changed_keys.add(p.relation.name if p.relation.is_slot else "relations")
+        if changed_keys:
             buf = io.StringIO()
-            yaml_rt.dump(fm, buf)
+            if existing_keys.isdisjoint(changed_keys) and not fm.fa.flow_style():
+                # A new key can be appended without reserializing any authored YAML.
+                yaml_rt.dump({k: v for k, v in fm.items() if k in changed_keys}, buf)
+                updated = front + buf.getvalue().replace("\n", eol)
+            else:
+                yaml_rt.dump(fm, buf)
+                updated = eol + buf.getvalue().replace("\n", eol)
             path.write_text(
-                prefix + "---" + eol + buf.getvalue().replace("\n", eol) + "---" + remainder,
+                prefix + "---" + updated + "---" + remainder,
                 encoding="utf-8",
                 newline="",
             )

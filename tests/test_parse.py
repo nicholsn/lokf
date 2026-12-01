@@ -191,3 +191,57 @@ def test_falsey_non_mapping_frontmatter_is_rejected(value):
     for parser in (parse_concept_text, parse_index_text):
         with pytest.raises(ValueError, match="must be a mapping"):
             parser(raw, "x.md")
+
+
+def test_yaml_12_core_applies_to_values_and_unknown_extension_keys():
+    data = parse_concept_text("""---
+type: Yes
+title: off
+tags: north,south
+x-team: {on: yes, 1_000: 019, octal: 0o10, binary: 0b10, at: 2026-01-02}
+sources: {resource: ref.md, x-team: {at: 2026-01-02}}
+usage_window: {from: 2026-01-02}
+executor: {resource: run.py, receipt: job_id}
+---
+""")
+    assert data["type"] == "Yes" and data["title"] == "off"
+    assert data["tags"] == ["north,south"]
+    assert data["x-team"] == {"on": "yes", "1_000": 19, "octal": 8, "binary": "0b10", "at": "2026-01-02"}
+    assert data["sources"] == [{"resource": "ref.md", "x-team": {"at": "2026-01-02"}}]
+    assert data["usage_window"] == {"from": "2026-01-02T00:00:00Z"}
+    assert data["executor"]["receipt"] == ["job_id"]
+
+
+def test_duplicate_keys_are_diagnosed_in_nested_extensions():
+    with pytest.raises(ValueError, match="duplicate key"):
+        parse_concept_text("---\ntype: Example\nx-source: {on: 1, on: 2}\n---\n")
+
+
+def test_bundle_scan_skips_hidden_files_assets_and_external_symlinks(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_bytes(b"\xff")
+    (kb / "external.md").symlink_to(outside)
+    (kb / "index.md").symlink_to(outside)
+    (kb / ".git").mkdir()
+    (kb / ".git" / "invalid.md").write_bytes(b"\xff")
+    (kb / ".ignored.md").write_bytes(b"\xff")
+    (kb / "guide.MD").write_bytes(b"\xff")
+    (kb / "README.md").write_text("# Guide\n")
+    (kb / "SKILL.md").write_text("---\nname: lookup\n---\n")
+    (kb / "actual.md").write_text("---\ntype: Note\n---\n")
+    bundle = lokf.load_bundle(kb)
+    assert not bundle.meta
+    assert [c.concept_id for c in bundle.concepts] == ["actual"]
+
+
+def test_declared_03_delimiters_and_legacy_fallback(tmp_path):
+    outside = tmp_path / "legacy.md"
+    outside.write_text("\n--- \ntype: Note\n---\n")
+    assert [c.type for c in lokf.load_bundle(tmp_path).concepts] == ["Note"]
+    (tmp_path / "index.md").write_text('---\nokf_version: "0.3"\n---\n')
+    assert not lokf.load_bundle(tmp_path).concepts
+    outside.write_text("---\ntype: Note\n--- \n")
+    with pytest.raises(ValueError, match="frontmatter"):
+        lokf.load_bundle(tmp_path)

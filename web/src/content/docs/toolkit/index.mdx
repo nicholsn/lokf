@@ -96,9 +96,9 @@ wau = bundle.get("metrics/weekly-active-users")
 wau.type, wau.title         # -> ('Metric', 'Weekly Active Users')
 wau.data["formula"]         # frontmatter is a plain dict (body included)
 
-# The same bundle, as RDF — this is the committed 157-triple projection.
+# The same bundle, as RDF — this is the committed 167-triple projection.
 g = bundle.graph()
-len(g)                      # -> 157
+len(g)                      # -> 167
 print(g.serialize(format="turtle"))
 ```
 

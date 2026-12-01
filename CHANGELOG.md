@@ -15,6 +15,10 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Added
 
+- Draft support for OKF and LOKF 0.3, including portable replacement paths,
+  current verification tiers, file-relative paths, concept discovery and
+  computation-definition lookup. See the [migration plan](.github/OKF_0_3_SUPPORT_PLAN.md).
+
 - The bundle MCP server exposes `validate_bundle`, backed by the same Python
   validator as `lokf validate`. Agents can inspect which checks ran, locate
   errors in individual documents, and distinguish invalid content from an

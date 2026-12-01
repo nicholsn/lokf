@@ -21,8 +21,8 @@ index:
 
 ```yaml title="index.md (bundle root)"
 ---
-lokf_version: "0.2"          # LOKF version this bundle targets
-okf_version: "0.2"           # OKF version it remains compatible with
+lokf_version: "0.3"          # LOKF version this bundle targets
+okf_version: "0.3"           # OKF version it remains compatible with
 base_iri: https://acme.example/knowledge/     # resolves Concept IDs to Concept IRIs
 context: https://lokf.nolan-nichols.com/lokf.context.jsonld # the @context to attach to concepts
 title: Acme Knowledge Bundle
@@ -60,27 +60,32 @@ MUST NOT reject documents that carry them (OKF §4.1). Missing optional fields,
 unknown `type` values, and broken cross-links MUST NOT cause rejection either.
 :::
 
-### Trust, provenance, and lifecycle (OKF v0.2)
+### Trust, provenance, and lifecycle
 
-OKF v0.2 adds optional frontmatter families answering "where did this come
-from", "how much should I trust it", and "is it still current". LOKF binds each
-to a formal vocabulary, so a trust signal is queryable RDF rather than YAML a
-consumer has to interpret:
+LOKF maps OKF v0.3's optional provenance, verification and lifecycle
+fields into RDF.
 
 <TrustFields />
 
-All of them are optional, and their absence carries meaning: an unverified
-concept is *distinguishable*, never rejected. `generated` supersedes
-`timestamp`, and `sources` supersedes `citations`; both older fields are still
-parsed. See [SPEC §5.4](/specification/) for the `Source` entry fields and the
-attested-computation contract.
+Update `generated.at` after a meaningful edit. A verification requires a
+`by` actor and an `at` timestamp. A check at the same instant or later
+counts toward the trust tier. Earlier checks remain available as history.
+LOKF also considers the `revised` event when reading older LOKF bundles.
+
+With no change event, every dated verification with a valid actor counts.
+A current `human:<id>` check gives human-reviewed. Other current checks
+give machine-confirmed. With no current checks, the tier is unverified.
+
+A concept needs a recheck once its `stale_after` deadline arrives. Date-only
+deadlines start at midnight UTC. See the [specification](/specification/#54-trust-provenance-and-lifecycle)
+for the source, trust and lifecycle field definitions.
 
 ### Body
 
-Unchanged from OKF §4.2. Standard markdown, structural headings preferred. The
-conventional headings `# Schema`, `# Examples`, and `# Citations` retain their
-OKF meaning (v0.2 adds `# Computation`). The body is mapped to `schema:text` in
-the RDF projection.
+The body supports CommonMark, GFM tables and footnotes. Use a source ID as
+the footnote label to attribute a claim. A link to another concept adds a
+directed relationship to the bundle graph. Paths resolve from the containing
+file or, with a leading slash, the bundle root.
 
 ## Next
 

@@ -1059,6 +1059,7 @@ dependencies = [
     { name = "curies", version = "0.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "jsonschema" },
     { name = "linkml-runtime" },
+    { name = "markdown-it-py" },
     { name = "mcp" },
     { name = "pyoxigraph" },
     { name = "pyyaml" },
@@ -1072,11 +1073,9 @@ dependencies = [
 [package.optional-dependencies]
 build = [
     { name = "linkml" },
-    { name = "markdown-it-py" },
 ]
 shacl = [
     { name = "linkml" },
-    { name = "markdown-it-py" },
     { name = "pyshacl" },
 ]
 tables = [
@@ -1098,7 +1097,7 @@ requires-dist = [
     { name = "linkml", marker = "extra == 'build'", specifier = ">=1.12.0" },
     { name = "linkml-runtime", specifier = ">=1.12.0" },
     { name = "lokf", extras = ["build"], marker = "extra == 'shacl'" },
-    { name = "markdown-it-py", marker = "extra == 'build'", specifier = ">=3" },
+    { name = "markdown-it-py", specifier = ">=3" },
     { name = "mcp", specifier = ">=2.0" },
     { name = "pandas", marker = "extra == 'tables'", specifier = ">=2.0" },
     { name = "pyarrow", marker = "extra == 'tables'", specifier = ">=15" },

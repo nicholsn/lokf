@@ -1,4 +1,4 @@
-"""Tests for consumer-side OKF v0.2 trust semantics (lokf.trust)."""
+"""Tests for consumer-side OKF v0.3 trust semantics (lokf.trust)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -45,7 +45,7 @@ def test_status_default_and_passthrough():
     assert trust.effective_status({}) == "stable"
     assert trust.effective_status({"status": "draft"}) == "draft"
     assert trust.effective_status({"status": "deprecated"}) == "deprecated"
-    assert trust.effective_status({"status": "bogus"}) == "stable"  # permissive
+    assert trust.effective_status({"status": "archived"}) == "archived"
 
 
 # -- staleness (§5.5) --------------------------------------------------------
@@ -60,7 +60,7 @@ def test_stale_is_plain_date_comparison():
 def test_stale_accepts_parsed_date_objects():
     # yaml.safe_load gives datetime.date for unquoted dates; isoify may stringify
     assert trust.is_stale({"stale_after": dt.date(2026, 1, 1)}, today=dt.date(2026, 1, 1))
-    assert not trust.is_stale({"stale_after": "not-a-date"}, today=dt.date(2026, 1, 1))
+    assert trust.is_stale({"stale_after": "not-a-date"}, today=dt.date(2026, 1, 1))
 
 
 # -- generated.at with timestamp fallback (§13.1) ----------------------------
@@ -159,7 +159,7 @@ def test_edited_since_review_reads_revised():
     reviewed["revised"] = {"by": "process:librarian", "at": "2026-06-26T00:00:00Z"}
     assert trust.edited_since_human_review(reviewed)
     assert trust.trust_summary(reviewed)["last_changed_at"] == "2026-06-26T00:00:00Z"
-    assert trust.trust_summary(reviewed)["trust_tier"] == "human-reviewed"
+    assert trust.trust_summary(reviewed)["trust_tier"] == "unverified"
 
 
 # -- OKF spaced-type alias (v0.2 §10 writes 'Attested Computation') ----------
@@ -183,9 +183,10 @@ def test_review_freshness_normalizes_and_selects_latest():
     ]}
     assert trust.human_reviewed_at(data) == "2026-06-25T14:00:00Z"
     assert trust.edited_since_human_review(data)
-    assert trust.trust_tier(data) == "human-reviewed"
+    assert trust.trust_tier(data) == "machine-confirmed"
     data["verified"].append({"by": "human:d", "at": "2026-06-25T14:00:01Z"})
     assert not trust.edited_since_human_review(data)
+    assert trust.trust_tier(data) == "human-reviewed"
 
 
 def test_review_freshness_missing_malformed_and_legacy():
@@ -195,3 +196,45 @@ def test_review_freshness_missing_malformed_and_legacy():
     assert trust.edited_since_human_review({"timestamp": "2027-01-01", "verified": HUMAN})
     assert not trust.edited_since_human_review({"generated": {}, "timestamp": "2027-01-01", "verified": HUMAN})
     assert trust.human_reviewed_at({"verified": {"by": "human:a", "at": dt.date(2026, 1, 1)}}) == "2026-01-01T00:00:00Z"
+
+
+def test_trust_ignores_incomplete_events_and_compares_instants():
+    data = {
+        "generated": {"by": "agent/3", "at": "2026-06-26T02:00:00+00:00"},
+        "verified": [
+            HUMAN, {"at": PROCESS["at"]}, {"by": "human:"}, {"by": "human:z", "at": "2026-06-27T00:00:00"},
+            {"by": "human:bad", "at": "2026-07-05suffix"}, {"by": "team:finance", "at": "2026-06-25T22:00:00-04:00"},
+        ],
+    }
+    assert trust.trust_tier(data) == "machine-confirmed"
+    assert len(trust.verifications(data)) == 2
+    data["generated"]["at"] = "2026-06-26T02:00:00.001Z"
+    assert trust.trust_tier(data) == "unverified"
+    data["generated"]["at"] = "invalid"
+    assert trust.trust_tier(data) == "unverified"
+    del data["generated"]
+    assert trust.trust_tier(data) == "human-reviewed"
+    assert trust.trust_tier({"verified": {"by": "custom:id", "at": "2026-06-26"}}) == "machine-confirmed"
+
+
+def test_staleness_uses_the_instant_and_an_invalid_deadline_needs_a_recheck():
+    now = dt.datetime(2026, 1, 1, 11, tzinfo=dt.timezone.utc)
+    assert not trust.is_stale({"stale_after": "2026-01-01T12:00:01+01:00"}, today=now)
+    assert trust.is_stale({"stale_after": "2026-01-01T12:00:00+01:00"}, today=now)
+    for absent in ("", None, []):
+        assert not trust.is_stale({"stale_after": absent})
+        assert trust.effective_status({"status": absent}) == "stable"
+    for invalid in ("2026-02-30", "2026-01-01T23:00:00", "2026-01-01 trailing text",
+                    "2026-01-01T02:00:00+01:70"):
+        assert trust.is_stale({"stale_after": invalid}, today=now)
+
+
+def test_okf_diagnostics_locate_trust_warnings_in_normalized_data():
+    data = {
+        "status": "awaiting-review", "stale_after": "2026-04-31",
+        "verified": [{"by": "process:checker"}, {"by": "human:", "at": "later"}],
+        "sources": [{"resource": "query population", "usage_window": {"to": "yesterday"}}],
+    }
+    fields = {path for _, path, _ in trust.okf_diagnostics(data)}
+    assert fields == {("status",), ("stale_after",), ("verified", 0, "at"),
+                      ("verified", 1, "by"), ("verified", 1, "at"), ("sources", 0, "usage_window", "to")}

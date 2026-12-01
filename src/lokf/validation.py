@@ -5,7 +5,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache, partial
 import json
-import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,8 +18,9 @@ from linkml_runtime.utils.formatutils import underscore
 from lokf.events import event_diagnostics
 from lokf.excerpts import excerpt_conflict_findings, excerpt_findings
 from lokf.logs import _check_log_files
-from lokf.model import Bundle, _load_bundle_files
-from lokf.parse import DocumentError
+from lokf.model import Bundle, _load_bundle_files, bundle_markdown_files
+from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
+                        parse_index_text, read_markdown, split_frontmatter)
 from lokf.resources import exclusion_findings, resource_findings, resource_root
 from lokf.schema import domain_schema, projection_schema, schema_context, schema_path
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
@@ -67,6 +67,7 @@ class ValidationReport:
     diagnostics: list[Diagnostic] = field(default_factory=list)
     total: int = 0
     concept_count: int | None = None
+    open_okf: bool = False
     excerpts: dict = field(default_factory=dict)
     resources: dict = field(default_factory=dict)
     selected_schema: Path | None = None
@@ -336,7 +337,7 @@ def _shacl_findings(report, bundle, selected, schema, emit):
     context = schema_context(None) if selected is None else None
     graph = bundle.graph(context=context, schema=inputs or selected)
     by_iri = bundle.by_iri()
-    conforms, results, text = validate_graph(graph, shapes, bundle.base_iri, by_iri)
+    conforms, results, text = validate_graph(graph, shapes, bundle.projection_base, by_iri)
     if conforms:
         return
     if not isinstance(results, Graph):
@@ -387,19 +388,18 @@ def _shacl_findings(report, bundle, selected, schema, emit):
         report._record("shacl", "shacl.violation", "error", "RDF does not conform to the shapes.")
 
 
-def _markdown_files(root):
-    """Enumerate the validation input once. A failed scan must reach the caller."""
-    files = []
-    pending = [root]
-    while pending:
-        with os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                path = Path(entry.path)
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append(path)
-                if path.match("*.md"):
-                    files.append(path)
-    return sorted(files)
+def _okf_warnings(data):
+    from lokf.trust import okf_diagnostics
+
+    yield from okf_diagnostics(data)
+    for family, index, keys in incomplete_entries(data):
+        if family == "verified":  # okf_diagnostics also checks actor and time.
+            continue
+        path = (family,) if index is None else (family, index)
+        for key in keys:
+            yield "okf.required", (*path, key), f"Ignoring an incomplete {family} entry (missing {key})."
+    if data.get("type") == "AttestedComputation" and not data.get("runtime"):
+        yield "okf.required", ("runtime",), "An Attested Computation needs a runtime."
 
 
 def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
@@ -438,29 +438,67 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
             except ModuleNotFoundError:
                 current = "shacl"
                 return unavailable("dependency.shacl", "SHACL validation needs the optional extra: pip install 'lokf[shacl]'")
-        try:
-            from linkml.validator.plugins import JsonschemaValidationPlugin  # noqa: F401
-        except ModuleNotFoundError:
-            current = "schema"
-            return unavailable("dependency.linkml", "validation needs LinkML, which the core install leaves out.\n"
-                               "  install:  uv pip install 'lokf[build]'\n"
-                               "  one-off:  uvx --from 'lokf[build]' lokf validate <bundle>")
         current = "schema"
         report.selected_schema = domain_schema(schema, directory)
-        path = schema_path(report.selected_schema)
         current = "input"
-        markdown_files = _markdown_files(directory)
-        kb = _load_bundle_files(directory, markdown_files, (directory / "index.md") in markdown_files)
+
+        def skipped(file, type_name):
+            doc = file.relative_to(directory).as_posix()
+            severity = "warning" if type_name is None or isinstance(type_name, str) else "error"
+            reason = "Skipping Markdown without a non-empty string type."
+            report._record("input", "document.nonconcept", severity, reason, doc, "/type")
+            if emit:
+                emit(f"[{severity.upper()}] {doc}: {reason}")
+
+        markdown_files = bundle_markdown_files(directory)
+        report.checks[current] = "passed"
+        kb = _load_bundle_files(directory, markdown_files, directory / "index.md" in markdown_files,
+                                validating=True, skipped=skipped)
+        if effective_okf_version(kb.meta) == "0.3":
+            report.open_okf = "lokf_version" not in kb.meta and report.selected_schema is None
+            for file in markdown_files:
+                if file.name == "index.md" and file.parent != directory:
+                    raw = read_markdown(file)
+                    parse_index_text(raw, str(file))
+                    if split_frontmatter(raw, exact=True):
+                        reason = "Only the bundle-root index.md may have frontmatter."
+                        report._record(current, "index.frontmatter", "error", reason,
+                                       file.relative_to(directory).as_posix(), line=1)
+                        if emit:
+                            emit(f"[ERROR] {file}:1: {reason}")
         report.concept_count = len(kb.concepts)
-        report.checks[current] = "passed"
         current = "schema"
-        captured = projection_schema(path)
-        prepared = _local_schema(captured) if isinstance(captured, SchemaInputs) else _ValidationSchema(path)
-        inputs = prepared.inputs
-        report.schema_revision = inputs.metadata()["revision"] if inputs else None
-        report.schema_reason = None if inputs else "schema has live imports"
+        path = None
+        inputs = None
+        if not report.open_okf or check_refs or shacl:
+            try:
+                from linkml.validator.plugins import JsonschemaValidationPlugin  # noqa: F401
+            except ModuleNotFoundError:
+                current = "schema"
+                return unavailable("dependency.linkml", "validation needs LinkML, which the core install leaves out.\n"
+                                   "  install:  uv pip install 'lokf[build]'\n"
+                                   "  one-off:  uvx --from 'lokf[build]' lokf validate <bundle>")
+            path = schema_path(report.selected_schema)
+            captured = projection_schema(path)
+            prepared = _local_schema(captured) if isinstance(captured, SchemaInputs) else _ValidationSchema(path)
+            inputs = prepared.inputs
+            report.schema_revision = inputs.metadata()["revision"] if inputs else None
+            report.schema_reason = None if inputs else "schema has live imports"
+        else:
+            report.schema_reason = "Open OKF 0.3 validation"
         report.checks[current] = "passed"
-        _schema_findings(report, kb, prepared, emit)
+        if report.open_okf:
+            # In the open OKF profile, undeclared types and extension keys are
+            # valid at every level. Give warnings in terms of authored fields.
+            for concept in kb.concepts:
+                doc = concept.path.relative_to(directory).as_posix()
+                for code, field, reason in _okf_warnings(concept.data):
+                    pointer = _pointer(_authored_path(list(field), concept.authored_mappings))
+                    report._record(current, code, "warning", reason, doc, pointer)
+                    if emit:
+                        emit(f"[WARNING] {doc}{pointer}: {reason}")
+        else:
+            _schema_findings(report, kb, prepared, emit)
         current = "logs"
         report.checks[current] = "passed"
         for severity, logfile, line, message in _check_log_files(p for p in markdown_files if p.match("log.md")):
@@ -484,7 +522,8 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
             ("excerpt_conflicts", excerpt_conflict_findings(kb)),
             ("events", event_diagnostics(kb)),
         ):
-            record_located(current, findings)
+            if not report.open_okf:
+                record_located(current, findings)
         if check_ids:
             current = "ids"
             report.checks[current] = "passed"
@@ -514,6 +553,9 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
         if shacl and report.outcome == "valid":
             current = "shacl"
             report.checks[current] = "passed"
+            if report.open_okf:
+                for concept in kb.concepts:
+                    normalize_for_consumption(concept.data)
             _shacl_findings(report, kb, report.selected_schema, prepared, emit)
     except DocumentError as exc:
         report._record(current, exc.code, "error", exc.reason.splitlines()[0],

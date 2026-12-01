@@ -2,6 +2,9 @@
 <https://acme.example/knowledge/metric-defs-rfc> <http://schema.org/dateModified> "2026-05-12T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/metric-defs-rfc> <http://schema.org/name> "Metric definitions RFC" .
 <https://acme.example/knowledge/metric-defs-rfc> <http://schema.org/url> "https://wiki.acme.example/rfc/metric-defs"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/computations/weekly-active-users-count> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/glossary/active-user> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/computations/weekly-active-users-count> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/glossary/active-user> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://schema.org/author> <https://acme.example/people/jsmith> .

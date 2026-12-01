@@ -2,8 +2,8 @@ id: https://w3id.org/lokf/schema
 name: lokf
 title: Linked Open Knowledge Format (LOKF)
 description: >-
-  LOKF is a semantic, ontology-grounded profile of the Google Open Knowledge
-  Format (OKF v0.2). It preserves OKF's authoring model — a directory of
+  LOKF is a semantic, ontology-grounded profile of the Open Knowledge
+  Format (OKF v0.3). It preserves OKF's authoring model — a directory of
   markdown files, each with a small YAML frontmatter block describing one
   concept — but binds every concept, field, and relationship to established
   web vocabularies (schema.org, W3C DCAT, and W3C PROV-O). Because the
@@ -67,6 +67,10 @@ subsets:
       using okf_core + okf_v02 features is a valid OKF v0.2 bundle; okf_core
       alone remains the OKF v0.1 surface, so v0.1 compatibility stays
       checkable. okf_core is deliberately not widened.
+  okf_v03:
+    description: >-
+      Additions in OKF v0.3, including the replacement path and root
+      index metadata. The v0.3 consumer rules also apply to okf_v02 fields.
 
 # ---------------------------------------------------------------------------
 # Classes
@@ -108,6 +112,10 @@ classes:
       - license
       - publisher
       - concepts
+    slot_usage:
+      license:
+        range: string
+        description: SPDX expression or bundle license path. LOKF also accepts a license IRI.
 
   Concept:
     abstract: true
@@ -141,6 +149,7 @@ classes:
       - dependsOn
       - derivedFrom
       - isReplacedBy
+      - superseded_by
       - about
       - sameAs
       - relatedTo
@@ -346,7 +355,7 @@ classes:
   AttestedComputation:
     is_a: Concept
     description: >-
-      A sanctioned, immutable recipe for computing a value (OKF v0.2 §10),
+      A sanctioned, immutable recipe for computing a value (OKF v0.3 §10),
       carried as its own concept type. The frontmatter is the contract: the
       agent may only bind the declared `parameters`, the `executor` runs the
       bound computation and returns a receipt, and the `attester`
@@ -538,7 +547,7 @@ classes:
 
   Source:
     description: >-
-      A material a concept derives from (OKF v0.2 §5.1) — a pointer
+      A material a concept derives from (OKF v0.3 §5.1) — a pointer
       (`resource`) plus objective per-source credibility signals (`author`,
       `usage_count`, `last_modified`) from which consumers infer trust; OKF
       stores signals, never a score. Markdown footnotes whose label equals
@@ -595,9 +604,7 @@ classes:
           Who or what produced the source, as an actor string (e.g.
           `team:analytics`, `human:jsmith@acme`, `ga4-docs/v2`) — an authority
           signal carried as a plain literal, not an inlined Agent object.
-          Deliberately looser than `by`: source authorship is commonly a team
-          or an org, so any `<prefix>:<id>` is admitted, where `by` stays
-          confined to the §7 provenance actors the trust tiers read.
+          Event actors and source authors use the same OKF §7 convention.
 
   Exclusion:
     description: >-
@@ -643,7 +650,7 @@ classes:
   UsageWindow:
     description: >-
       The `{ from, to }` date range framing every `usage_count` signal
-      (OKF v0.2 §5.1). Written once as a sibling of `sources`; a single
+      (OKF v0.3 §5.1). Written once as a sibling of `sources`; a single
       Source entry MAY carry its own override.
     class_uri: dcterms:PeriodOfTime
     slots:
@@ -652,7 +659,7 @@ classes:
 
   Generation:
     description: >-
-      How and when the current content was produced (OKF v0.2 `generated`,
+      How and when the current content was produced (OKF v0.3 `generated`,
       §5.2). Modeled as the PROV activity that generated the concept, so
       "who wrote this, when" is a one-hop join from the concept via
       prov:wasGeneratedBy, with both slots keeping PROV's activity-side
@@ -671,8 +678,7 @@ classes:
 
   Revision:
     description: >-
-      The latest in-place edit of the content, for a producer that keeps
-      `generated` as the production event: who changed it last, and when.
+      The latest in-place edit of the content, identifying who changed it and when.
       One mapping, never a list; a later edit overwrites it. PROV has no
       class for it, so the class IRI is lokf-minted and the generated
       ontology declares it a subclass of prov:Activity.
@@ -690,10 +696,10 @@ classes:
 
   Verification:
     description: >-
-      One verification event (OKF v0.2 `verified`, §5.2): an actor confirmed
+      One verification event (OKF v0.3 `verified`, §5.2): an actor confirmed
       the content against its sources or resource at a time. Independent
-      checks accumulate as separate events; trust tiers (unverified /
-      machine-confirmed / human-reviewed) are derived from the actors, never
+      checks accumulate as separate events. Trust tiers (unverified /
+      machine-confirmed / human-reviewed) are derived from current events, never
       stored. PROV has no Verification class, so the class IRI is honestly
       lokf-minted; the generated ontology declares it a subclass of
       prov:Activity.
@@ -708,10 +714,8 @@ classes:
     slot_usage:
       by:
         required: true
-        notes:
-          - >-
-            Required by LOKF, though OKF does not mark it so: trust tiers are
-            derived from it.
+      at:
+        required: true
 
   Refutation:
     description: >-
@@ -744,7 +748,7 @@ classes:
   Parameter:
     description: >-
       A typed, named hole in an Attested Computation that the agent may fill
-      (OKF v0.2 §10.2). Binding semantics (SQL bind variable, dbt var,
+      (OKF v0.3 §10.2). Binding semantics (SQL bind variable, dbt var,
       Python argument) follow the concept's `runtime`. The `type` key
       deliberately shares the global JSON-LD @type alias — see the attribute
       comment for the exact triple that results.
@@ -755,8 +759,10 @@ classes:
       type:
         description: >-
           The parameter's datatype, written with the authoring key `type`
-          verbatim and drawn from ParameterType.
-        range: ParameterType
+          verbatim. ParameterType names common RDF mappings. Runtimes may
+          define additional names.
+        required: true
+        range: string
         slot_uri: rdf:type
         comments:
           - >-
@@ -765,13 +771,10 @@ classes:
             drops a `designates_type: false` override and gen-python then
             hard-fails.
           - >-
-            Because the flat context aliases `type` to @type, the value
-            expands as the node's rdf:type; every ParameterType value
-            therefore means a designed lokf Parameter-kind class, so
-            `type: integer` yields the true, OWL-DL-safe triple
-            `_:p rdf:type lokf:IntegerParameter`. slot_uri rdf:type makes
-            the LinkML RDF-dump path emit the same triple (enum meanings
-            expand to their IRIs).
+            The authoring context scopes ParameterType values to parameters,
+            so `type: integer` yields `_:p rdf:type lokf:IntegerParameter`.
+            The bundle projection preserves a runtime-specific spelling as
+            schema:additionalType on a lokf:Parameter.
     slots:
       - name
       - required
@@ -782,7 +785,7 @@ classes:
 
   Executor:
     description: >-
-      How an Attested Computation is run (OKF v0.2 §10.2): `resource` names
+      How an Attested Computation is run (OKF v0.3 §10.2): `resource` names
       run instructions or code a runner follows; `receipt` declares the
       field names a run must return — the evidence surface the attester
       inspects. No established vocabulary has an execution-interface class,
@@ -801,7 +804,7 @@ classes:
 
   Attester:
     description: >-
-      The deterministic, non-LLM check for an Attested Computation (OKF v0.2
+      The deterministic, non-LLM check for an Attested Computation (OKF v0.3
       §10.2): `resource` names code that takes a run's receipt and returns a
       verdict, run consumer-side. Honestly lokf-minted.
     class_uri: lokf:Attester
@@ -923,6 +926,7 @@ slots:
     range: uriorcurie
     slot_uri: schema:license
     in_subset:
+      - okf_v03
       - lokf_semantic
 
   author:
@@ -1047,6 +1051,16 @@ slots:
       inverse_title: Has derivative
     in_subset:
       - lokf_semantic
+
+  superseded_by:
+    description: >-
+      OKF v0.3 path to the single successor of a deprecated concept.
+      Resolve it from the containing file, or from the bundle root with a
+      leading slash. The replacement applies only when status is deprecated.
+    range: Concept
+    slot_uri: dcterms:isReplacedBy
+    in_subset:
+      - okf_v03
 
   isReplacedBy:
     description: A concept that supersedes this one, without asserting equivalence.
@@ -1494,13 +1508,13 @@ slots:
 
   # --- Bundle metadata ------------------------------------------------------
   lokf_version:
-    description: The LOKF version the bundle targets (e.g. "0.2").
+    description: The LOKF profile version targeted by the bundle.
     slot_uri: lokf:lokfVersion
     in_subset:
       - lokf_semantic
 
   okf_version:
-    description: The OKF version the bundle remains compatible with (e.g. "0.2").
+    description: The OKF version targeted by the bundle.
     slot_uri: lokf:okfVersion
     in_subset:
       - okf_core
@@ -1534,7 +1548,7 @@ slots:
     in_subset:
       - lokf_semantic
 
-  # --- Provenance (OKF v0.2 §5.1) -------------------------------------------
+  # --- Provenance (OKF v0.3 §5.1) -------------------------------------------
   sources:
     description: >-
       The materials this concept derives from, each carrying objective
@@ -1667,7 +1681,7 @@ slots:
     in_subset:
       - okf_v02
 
-  # --- Trust (OKF v0.2 §5.2) ------------------------------------------------
+  # --- Trust (OKF v0.3 §5.2) ------------------------------------------------
   generated:
     description: >-
       How and when the current content was produced: `by` (REQUIRED actor)
@@ -1681,23 +1695,14 @@ slots:
 
   revised:
     description: >-
-      The latest in-place edit of the content, as `{by, at}`, kept apart
-      from `generated`, which then stays the production event and is never
-      rewritten. A single mapping; a later edit overwrites it. The last
-      meaningful change a consumer reads is the later of `revised.at` and
-      `generated.at`, so a bundle that restamps `generated.at` on each edit
-      instead, as 0.8.0 bundles do, reads as before.
+      The latest in-place edit. Consumers of older LOKF bundles take the
+      later of revised.at and generated.at as the last meaningful change.
+      Producers targeting OKF 0.3 also advance generated.at when content changes.
     range: Revision
     inlined: true
     slot_uri: lokf:revised
     close_mappings:
       - prov:wasInfluencedBy
-    notes:
-      - >-
-        Proposed for OKF §5.2 as GoogleCloudPlatform/open-knowledge-format#28,
-        which settles `generated` as the immutable production event, under
-        this name. Kept in lokf_semantic until OKF adopts it, then moved to
-        okf_v02.
     comments:
       - >-
         Minted in lokf: PROV relates a revised entity to the one it revises
@@ -1715,9 +1720,9 @@ slots:
     description: >-
       Verification events confirming the content against its sources or
       resource. Independent of `generated`: who wrote a concept need not be
-      who confirmed it. Trust tiers derive from the actors: absent =
-      unverified; only non-human actors = machine-confirmed; any `human:<id>`
-      actor = human-reviewed.
+      who confirmed it. Only dated checks at or after the last meaningful edit
+      contribute to trust. A current human check confers human-reviewed, other
+      current checks confer machine-confirmed, and no current checks means unverified.
     range: Verification
     multivalued: true
     inlined_as_list: true
@@ -1766,12 +1771,12 @@ slots:
   by:
     description: >-
       The actor that performed the event, as a plain OKF §7 actor string
-      (`<producer>/<version>`, `human:<id>`, `process:<id>`) — a literal,
+      (`<producer>/<version>` or `<scheme>:<id>`) — a literal,
       never an IRI. Trust tiers derive from the `human:` prefix via string
       inspection (SPARQL STRSTARTS). Required on a generation, revision,
       verification or refutation event, optional on an exclusion.
     range: string
-    pattern: '^(human|process):\S+$|^[^\s/]+/[^\s/]+$'
+    pattern: '^[^\s:/]+:\S+$|^[^\s/]+/[^\s/]+$'
     slot_uri: prov:wasAssociatedWith
     close_mappings:
       - schema:agent
@@ -1824,7 +1829,7 @@ slots:
     in_subset:
       - lokf_semantic
 
-  # --- Lifecycle (OKF v0.2 §5.4, §5.5) --------------------------------------
+  # --- Lifecycle (OKF v0.3 §5.4, §5.5) --------------------------------------
   status:
     description: >-
       Lifecycle status of the concept: draft | stable | deprecated. Absent
@@ -1863,7 +1868,7 @@ slots:
     in_subset:
       - okf_v02
 
-  # --- Attested Computation contract (OKF v0.2 §10) -------------------------
+  # --- Attested Computation contract (OKF v0.3 §10) -------------------------
   runtime:
     description: >-
       REQUIRED on an Attested Computation. How to run the computation
@@ -1894,8 +1899,9 @@ slots:
       - okf_v02
 
   required:
-    description: Whether a value for the parameter must be supplied.
+    description: Whether a value for the parameter must be supplied. Defaults to false.
     range: boolean
+    ifabsent: 'false'
     slot_uri: schema:valueRequired
     in_subset:
       - okf_v02
@@ -2120,7 +2126,7 @@ enums:
 
   ConceptStatus:
     description: >-
-      Lifecycle status of a concept (OKF v0.2 §5.4). Absent means stable.
+      Lifecycle status of a concept (OKF v0.3 §5.4). Absent means stable.
       Each value maps to a real IRI in the ADMS status controlled vocabulary
       (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for
       adms:status). On the flat-context path the value serializes as a text
@@ -2145,9 +2151,7 @@ enums:
 
   ParameterType:
     description: >-
-      Datatypes for Attested Computation parameters. The permissible values
-      mirror FieldType's authoring surface exactly (one datatype vocabulary
-      for authors), but the meanings deliberately diverge: ParameterType
+      Common datatypes for Attested Computation parameters. ParameterType
       values are written under the `type` key, whose flat-context alias is
       @type, so each value means a designed lokf Parameter-kind CLASS
       rather than an XSD datatype — `_:p rdf:type xsd:integer` would
@@ -2177,6 +2181,10 @@ enums:
         meaning: lokf:DateParameter
         annotations:
           xsd_value_space: xsd:date
+      timestamp:
+        meaning: lokf:DatetimeParameter
+        annotations:
+          xsd_value_space: xsd:dateTime
       datetime:
         meaning: lokf:DatetimeParameter
         annotations:

@@ -370,9 +370,9 @@ def test_references_follow_the_concepts_type():
 
 
 def test_stock_reference_slots_are_the_relation_slots(vocab):
-    # lokf.yaml has no single-valued or subclass-ranged concept reference, so
-    # the wider set --check-refs reads is the relation set exactly.
-    assert set(vocab.reference_slots) == set(vocab.relation_slots)
+    # superseded_by is an OKF path field. LOKF's typed relation slots can
+    # each hold multiple targets, including isReplacedBy for a split.
+    assert set(vocab.reference_slots) == set(vocab.relation_slots) | {"superseded_by"}
     assert vocab.reference_slots["isPartOf"] == {"Concept"}
 
 
@@ -514,7 +514,7 @@ def test_base_iri_pattern_admits_every_registrable_base_iri():
         assert re.fullmatch(pattern, value), f"registry accepts {value!r}, schema rejects it"
 
 
-# -- `by` actor-string pattern (OKF §7: human:<id> | process:<id> | <producer>/<version>) --
+# -- `by` actor-string pattern (OKF §7: <scheme>:<id> | <producer>/<version>) --
 def test_by_slot_has_actor_string_pattern():
     import re
 
@@ -522,6 +522,8 @@ def test_by_slot_has_actor_string_pattern():
     good = [
         "human:jsmith@acme",
         "process:metrics-nightly",
+        "team:analytics",
+        "service:nightly",
         "reference_agent/gemini-2.5-pro",
     ]
     bad = ["John Smith", "human:", "has space/version", "no-scheme-no-slash"]
@@ -534,8 +536,7 @@ def test_by_slot_has_actor_string_pattern():
 def test_source_author_admits_any_prefixed_actor():
     # Source.author carries an actor string but is a distinct slot from `by`
     # (the global `author` ranges over Agent, so nothing is inherited). It is
-    # deliberately looser: sources are commonly credited to a team, which the
-    # §7 provenance trio has no form for.
+    # governed by the same OKF §7 convention.
     import re
 
     schema = load_schema()
@@ -546,10 +547,7 @@ def test_source_author_admits_any_prefixed_actor():
         assert re.fullmatch(pattern, value), f"{value!r} should match {pattern!r}"
     for value in bad:
         assert not re.fullmatch(pattern, value), f"{value!r} should not match {pattern!r}"
-    # ...and it must stay strictly looser than `by`, never narrower.
-    by = schema["slots"]["by"]["pattern"]
-    assert re.fullmatch(pattern, "team:analytics")
-    assert not re.fullmatch(by, "team:analytics")
+    assert pattern == schema["slots"]["by"]["pattern"]
 
 
 # -- who a concept is written for: audience, typicalAgeRange, educationalLevel -
@@ -678,6 +676,8 @@ def test_by_is_required_by_the_event_classes_not_the_slot():
         assert schema["classes"][event]["slot_usage"]["by"]["required"] is True
     with pytest.raises(ValueError):
         dm.Verification(at="2026-01-01T00:00:00Z")
+    with pytest.raises(ValueError):
+        dm.Verification(by="team:analytics")
     with pytest.raises(ValueError):
         dm.Revision(at="2026-01-01T00:00:00Z")
     with pytest.raises(ValueError):

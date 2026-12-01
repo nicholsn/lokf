@@ -89,10 +89,11 @@ def to_frames(bundle: Bundle | str | pathlib.Path, engine: str = "pandas") -> di
     """
     if not isinstance(bundle, Bundle):
         bundle = load_bundle(bundle)
-    rel_slots = set(vocabulary().relation_slots)
+    rel_slots = set(vocabulary().relation_slots) | {"superseded_by"}
     by_type: dict[str, list[dict]] = {}
     edges: list[dict] = []
-    for doc in bundle.docs():
+    for concept in bundle.concepts:
+        doc = bundle.projected_doc(concept)
         node, doc_edges = _split(doc, rel_slots)
         by_type.setdefault(str(doc.get("type", "Concept")), []).append(node)
         edges.extend(doc_edges)

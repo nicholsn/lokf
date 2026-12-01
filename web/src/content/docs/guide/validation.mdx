@@ -77,7 +77,7 @@ uv run linkml-validate -s lokf.yaml -C Metric metric.json
 
 ## Closed-world, and four more passes
 
-Both validators are closed-world: a concept naming a `type` or a frontmatter
+The LOKF producer schema is closed-world: a concept naming a `type` or a frontmatter
 key the schema does not declare fails. A bundle's own types and keys go in
 a [domain vocabulary](/guide/domain-vocabularies/), passed as `--schema`;
 `convert`, `query` and `serve` take the same flag.
@@ -90,9 +90,9 @@ target in the bundle's own namespace, a relative ref or an IRI under
 `base_iri`, and leaves external resources alone. A local `resource`, on a
 concept, a source or an exclusion, is also just a string. `--check-resources`
 checks that each one names a file or directory inside the resource root, and
-accepts a pattern such as `docs/*.svg` when it matches there. The root is the nearest
-enclosing Git root, else the bundle's parent, or `--root`; a path that escapes
-it is refused, and a URL is never fetched. A source's `excerpt` is the passage
+accepts a pattern such as `docs/*.svg` when it matches there. Version 0.3 resolves relative paths from their containing file and paths starting
+with a slash from the bundle root. Older bundles can use the legacy resource
+root. A source's `excerpt` is the passage
 the concept rests on, and nothing else holds it to its source: `--check-excerpts`
 finds each one in its local resource, whitespace collapsed and case folded,
 punctuation kept, with `...` joining at most two spans in source order inside
@@ -128,10 +128,10 @@ built from it as well, so a domain class's own ranges are checked too.
 
 ## Conformance in brief
 
-A bundle is **LOKF v0.2 conformant** if:
+A bundle is **LOKF v0.3 conformant** if:
 
-1. It is a conformant **OKF v0.2** bundle: every non-reserved `.md` file has
-   parseable YAML frontmatter with a non-empty `type`.
+1. It follows OKF 0.3 bundle discovery. A concept has mapping frontmatter and a
+   non-empty string `type`. Ordinary Markdown and assets may coexist with concepts.
 2. Every `type` value that names a LOKF class is used consistently with that
    class's mappings; unknown types are permitted and treated as
    `lokf:Concept`.
@@ -140,17 +140,14 @@ A bundle is **LOKF v0.2 conformant** if:
    LOKF-conformant, but is consumed as plain OKF.)
 4. Typed relation fields, when present, use the predicates the spec defines.
 5. When the trust, lifecycle, provenance, or computation families are present,
-   they follow OKF v0.2 §5–§10. A consumer MUST read a bare `verified` mapping
-   as a one-element list, and MUST NOT reject a concept for omitting any
-   optional family.
+   they follow OKF v0.3 §§5–10. One verifier can be written as a single
+   mapping. Each verification event requires an actor and timestamp.
+   Consumers derive the trust tier from checks on the current content.
 
-:::tip[Consumers stay permissive; the validator does not]
-As in OKF, a consumer MUST NOT reject a bundle for missing optional fields,
-unknown `type` values, unknown frontmatter keys or broken cross-links, and
-`lokf convert`, `query` and `serve` accept any conformant bundle.
-`lokf validate` is stricter: a conformant bundle can fail it for an
-undeclared type or key. Conformance is the floor a consumer must accept;
-passing `lokf validate` is the bar a producer aims for.
+:::tip[Validating a plain OKF bundle]
+When the root index declares `okf_version: "0.3"` without a LOKF version or
+domain vocabulary, `lokf validate` accepts unknown types and extension fields.
+Declaring LOKF or selecting a domain vocabulary enables strict producer checks.
 :::
 
 The normative text lives in the [specification](/specification/).
