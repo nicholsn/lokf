@@ -327,3 +327,21 @@ def test_strict_fails_a_curie_and_its_iri_with_two_excerpts(tmp_path):
     for flags in (['--strict'], ['--shacl']):
         result = runner.invoke(app, ['validate', str(kb), *flags])
         assert result.exit_code == 1, (flags, result.output)
+
+
+def test_strict_accepts_two_labels_whose_nodes_only_look_alike(tmp_path):
+    """`report` citing `part//evidence` and `report#part` citing `evidence`
+    are two nodes, so their different excerpts pass `--strict`. The node the
+    second label names, given as an absolute id with another excerpt, is one
+    shared node and fails it."""
+    kb = fragment_pair_at(tmp_path / 'kb')
+    result = runner.invoke(app, ['validate', str(kb), '--strict', '--shacl'])
+    assert result.exit_code == 0, result.output
+    assert 'different excerpts' not in result.output
+    (kb / 'report.md').write_text('---\n' + yaml.safe_dump({'type': 'Explanation', 'title': 'report', 'sources': [
+        {'id': 'https://kb.example/k/report#part//evidence', 'resource': 'https://example.org/paper',
+         'excerpt': 'the whole passage'}]}) + '---\n')
+    result = runner.invoke(app, ['validate', str(kb), '--strict'])
+    assert result.exit_code == 1, result.output
+    assert '[ERROR] source id ' in result.output and 'has 2 different excerpts' in result.output
+    assert 'part.md sources[0]' in result.output and 'report.md sources[0]' in result.output
