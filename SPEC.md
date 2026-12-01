@@ -304,16 +304,20 @@ active context, published or project, defines its prefix, as JSON-LD reads it.
 A label projects as a fragment of the concept's expanded IRI: `id: changelog`
 on `services/orders-api` becomes `<base_iri>services/orders-api#changelog`.
 A concept IRI with a fragment of its own, as under a `base_iri` ending in `#`,
-takes `#<fragment>//<id>`. A Concept ID derived from a path never holds an
-empty segment, so that node names no concept and no other concept's label.
-The label is percent-encoded. A bundle with no `base_iri` gives the relative
-`<Concept ID>#<id>`, which a consumer's base resolves. Two concepts may give
-one label to two passages of one file: each gets its own node and `excerpt`,
-and `schema:url` joins them. An absolute IRI or a CURIE names one node that
-every concept giving it shares, so it SHOULD carry one passage, or no
-`excerpt`. The toolkit writes each label's node IRI before JSON-LD expansion,
-and `lokf export` writes it in `concepts.jsonld`, because the published
-context alone would resolve a label against `base_iri`.
+takes `#<fragment>//<id>`. The label is percent-encoded, `/` included, so the
+`//` parts the fragment from the label and never comes from a label. A
+Concept ID derived from a path never holds an empty segment, so that node
+names no concept and no other concept's label. A bundle with no `base_iri`
+gives the relative `<Concept ID>#<id>`, which a consumer's base resolves. Two
+concepts may give one label to two passages of one file: each gets its own
+node and `excerpt`, and `schema:url` joins them. An absolute IRI or a CURIE
+names one node that every concept giving it shares, so it SHOULD carry one
+passage, or no `excerpt`. The toolkit writes each label's node IRI before
+JSON-LD expansion, because the published context alone would resolve a label
+against `base_iri`. `lokf export` writes it in `concepts.jsonld` and keeps the
+id as authored beside it as `footnote`, a key the file's context maps to null,
+so a registry reading the document offline gives it back as the `id` the
+body's footnotes cite (§11.4).
 
 **Exclusion entries** (`exclusions[]`, `lokf:excludes`): the materials the
 concept's author looked at and left out on purpose, a sibling of `sources`.
@@ -793,7 +797,7 @@ the registry.
 | Artifact           | Role in federation                                                     |
 |--------------------|------------------------------------------------------------------------|
 | `graph.nt`         | The whole bundle as N-Triples — the RDF a registry loads for SPARQL.    |
-| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. |
+| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. A local source `id` is written as its node IRI, the id as authored beside it as `footnote` (§5.4). |
 | `graph.json`       | cytoscape.js elements — drives the (multi-bundle) graph explorer.       |
 | `datasets.jsonld`  | schema.org `Dataset` docs — discovery via Google Dataset Search.        |
 

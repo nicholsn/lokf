@@ -520,14 +520,15 @@ def test_source_node_iri_is_local_to_the_concept_unless_absolute():
     assert source_node_iri("prov:Entity", "log", base) == "http://www.w3.org/ns/prov#Entity//log"
     assert source_node_iri(concept, "a b#c", base) == concept + "#a%20b%23c"
     assert source_node_iri(concept, "100%", base) == concept + "#100%25"
+    assert source_node_iri(concept, "b/fig", base) == concept + "#b%2Ffig"
     assert source_node_iri(None, "changelog", base) == base + "changelog"
     assert source_node_iri("services/api", "changelog") == "services/api#changelog"
 
 
 def test_source_nodes_under_a_hash_base_name_no_concept_or_other_source():
     """Under a base ending in `#`, a label follows `//`, which a Concept ID
-    derived from a path never holds."""
-    from lokf.rdf import source_label, source_node_iri
+    derived from a path never holds and an encoded label never contains."""
+    from lokf.rdf import source_node_iri
 
     base = "https://kb.example/k#"
     a, ab = base + "a", base + "a/b"
@@ -536,10 +537,11 @@ def test_source_nodes_under_a_hash_base_name_no_concept_or_other_source():
         source_node_iri(ab, "fig", base), base + "a/evidence", base + "a/b/fig",
     }
     assert len(nodes) == 5
-    for concept, label in ((a, "b/fig"), (ab, "fig"), (a, "/x"), (a, "50% off")):
-        assert source_label(concept, source_node_iri(concept, label, base)) == label
-    assert source_label(base + "a", base + "a/b//fig") is None
-    assert source_label("https://kb.example/k/a", "https://kb.example/k/a#") is None
+    assert source_node_iri(a, "b/fig", base) == base + "a//b%2Ffig"
+    report = "https://kb.example/k/report"
+    assert source_node_iri(report, "part//evidence") == report + "#part%2F%2Fevidence"
+    assert source_node_iri(report + "#part", "evidence") == report + "#part//evidence"
+    assert source_node_iri(report, "part%2F%2Fevidence") == report + "#part%252F%252Fevidence"
 
 
 def test_with_source_nodes_leaves_a_blank_or_absolute_id_alone():
@@ -553,3 +555,6 @@ def test_with_source_nodes_leaves_a_blank_or_absolute_id_alone():
     assert [s.get("id") for s in out[0]["sources"]] == [
         concept + "#changelog", "  ", "ex:paper", None, "adms_status:Completed"]
     assert docs[0]["sources"][0]["id"] == "changelog"  # the input is not changed
+    kept = with_source_nodes(docs, "https://kb.example/k/", authored="footnote")[0]["sources"]
+    assert kept[0] == {"id": concept + "#changelog", "resource": "r", "footnote": "changelog"}
+    assert all("footnote" not in entry for entry in kept[1:])

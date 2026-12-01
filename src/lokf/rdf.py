@@ -15,7 +15,7 @@ import json
 import os
 import pathlib
 import re
-from urllib.parse import quote, unquote, urldefrag, urljoin
+from urllib.parse import quote, urldefrag, urljoin
 
 from lokf.parse import parse_concept, parse_index_text
 from lokf.schema import SchemaSource, projection_schema, schema_context
@@ -62,7 +62,12 @@ def _strip_context(obj):
 
 
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-_LABEL_SAFE = "/?:@!$&'()*+,;=-._~"
+# What a local source label keeps unencoded. `/` is encoded, so the `//` that
+# parts a concept's fragment from its label never comes from a label.
+_LABEL_SAFE = "?:@!$&'()*+,;=-._~"
+#: The key under which `lokf export` keeps a local source id as authored,
+#: beside the node IRI it writes as `id`; the file's context maps it to null.
+FOOTNOTE_KEY = "footnote"
 
 
 def context_prefixes(context=None) -> dict[str, str]:
@@ -115,11 +120,12 @@ def source_node_iri(concept_iri: str | None, ref: str, base: str | None = None,
 
     A CURIE or absolute IRI names a shared node and is expanded under
     *context* (default: the published one). Any other id is a label local to
-    its concept: ``<concept IRI>#<id>``, percent-encoded, or
-    ``<concept IRI>//<id>`` when the concept IRI has a fragment already, as
-    under a ``base_iri`` ending in ``#``. A Concept ID derived from a path
-    has no empty segment, so ``//`` cannot name a concept. A relative
-    concept IRI yields a relative node IRI.
+    its concept: ``<concept IRI>#<id>``, or ``<concept IRI>//<id>`` when the
+    concept IRI has a fragment already, as under a ``base_iri`` ending in
+    ``#``. The label is percent-encoded, ``/`` included, so ``//`` parts the
+    fragment from the label and never comes from a label. A Concept ID
+    derived from a path has no empty segment, so ``//`` cannot name a
+    concept. A relative concept IRI yields a relative node IRI.
 
     Raises ``ValueError`` for an id that is not a valid IRI reference.
     """
@@ -133,29 +139,14 @@ def source_node_iri(concept_iri: str | None, ref: str, base: str | None = None,
     return _owner_prefix(concept) + quote(ref, safe=_LABEL_SAFE)
 
 
-def source_label(concept_iri: str, node: str, base: str | None = None, context=None) -> str | None:
-    """The local label :func:`source_node_iri` turned into *node*, or None
-    when *node* is not a label local to *concept_iri*."""
-    prefixes = context_prefixes(context)
-    try:
-        owner = _owner_prefix(_expand(concept_iri, prefixes, base))
-    except ValueError:
-        return None
-    if not node.startswith(owner) or len(node) == len(owner):
-        return None
-    label = unquote(node[len(owner):])
-    try:
-        same = source_node_iri(concept_iri, label, base, prefixes=prefixes) == node
-    except ValueError:
-        return None
-    return label if same and label.strip() else None
-
-
-def with_source_nodes(docs: list[dict], base: str | None = None, context=None) -> list[dict]:
+def with_source_nodes(docs: list[dict], base: str | None = None, context=None, *,
+                      authored: str | None = None) -> list[dict]:
     """Copies of *docs* with each local ``sources[].id`` made absolute by
     :func:`source_node_iri` under *context*. JSON-LD resolves a relative
     ``@id`` against one document base, so the per-concept IRI is set here
-    first. A blank or invalid id is left for JSON-LD to report.
+    first. A blank or invalid id is left for JSON-LD to report. With
+    *authored*, a rewritten entry keeps the id as written under that key, for
+    a reader that joins the body's footnotes to it again.
     """
     prefixes = context_prefixes(context)
     out = []
@@ -170,9 +161,13 @@ def with_source_nodes(docs: list[dict], base: str | None = None, context=None) -
             ref = entry.get("id") if isinstance(entry, dict) else None
             if isinstance(ref, str) and ref.strip() and not _names_node(ref, prefixes):
                 try:
-                    entry = {**entry, "id": source_node_iri(concept, ref, base, prefixes=prefixes)}
+                    node = source_node_iri(concept, ref, base, prefixes=prefixes)
                 except ValueError:
                     pass
+                else:
+                    entry = {**entry, "id": node}
+                    if authored:
+                        entry[authored] = ref
             entries.append(entry)
         out.append({**doc, "sources": entries if isinstance(sources, list) else entries[0]})
     return out

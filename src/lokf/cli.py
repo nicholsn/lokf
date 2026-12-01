@@ -844,12 +844,15 @@ def export(
     )
     (out_dir / "graph.nt").write_text(rdf.serialize(bundle_dir, "nt", schema=schema), encoding="utf-8")
     # The context carries an @base entry (the bundle's base_iri) and each
-    # relative `sources[].id` is written absolute, so any JSON-LD consumer
-    # reads the triples of graph.nt from this file alone.
-    ctx = schema_context(schema)
+    # local `sources[].id` is written absolute, so any JSON-LD consumer reads
+    # the triples of graph.nt from this file alone. The id as authored stays
+    # beside it under a key the context maps to null, so it adds no triple,
+    # and a registry's read_document gives it back to the body's footnotes.
+    local = {rdf.FOOTNOTE_KEY: None}
     if bundle.base_iri:
-        ctx = [ctx, {"@base": bundle.base_iri}]
-    docs = rdf.with_source_nodes(bundle.docs(), bundle.base_iri or None, ctx)
+        local = {"@base": bundle.base_iri, **local}
+    ctx = [schema_context(schema), local]
+    docs = rdf.with_source_nodes(bundle.docs(), bundle.base_iri or None, ctx, authored=rdf.FOOTNOTE_KEY)
     (out_dir / "concepts.jsonld").write_text(
         json.dumps({"@context": ctx, "@graph": docs}, indent=2),
         encoding="utf-8",

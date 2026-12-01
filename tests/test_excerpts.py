@@ -246,9 +246,42 @@ def test_source_nodes_under_a_hash_base_stay_apart(tmp_path):
     write('a/b', [{'id': 'fig', 'resource': 'https://example.org/g'}])
     g = graph_of(kb)
     nodes = {str(o) for o in g.objects(None, URIRef('http://schema.org/isBasedOn'))}
-    assert nodes == {'https://example.org/kb#a//evidence', 'https://example.org/kb#a//b/fig',
+    assert nodes == {'https://example.org/kb#a//evidence', 'https://example.org/kb#a//b%2Ffig',
                      'https://example.org/kb#a/b//fig'}
     assert not set(g.objects(URIRef('https://example.org/kb#a/evidence'), URIRef('https://w3id.org/lokf/excerpt')))
+    result = runner.invoke(app, ['validate', str(kb), '--shacl'])
+    assert result.exit_code == 0, result.output
+
+
+def fragment_pair_at(root):
+    """Two concepts whose labels would meet on one node were `/` left as is:
+    `report` citing `part//evidence` and `report#part` citing `evidence`."""
+    root.mkdir(exist_ok=True)
+    (root / 'index.md').write_text('---\nbase_iri: https://kb.example/k/\ntitle: KB\n---\n')
+    (root / 'report.md').write_text('---\n' + yaml.safe_dump({'type': 'Explanation', 'title': 'report', 'sources': [
+        {'id': 'part//evidence', 'resource': 'https://example.org/paper', 'excerpt': 'the whole passage'}]}) + '---\n')
+    (root / 'part.md').write_text('---\n' + yaml.safe_dump({
+        'id': 'https://kb.example/k/report#part', 'type': 'Explanation', 'title': 'part', 'sources': [
+            {'id': 'evidence', 'resource': 'https://example.org/paper', 'excerpt': 'the part passage'}]}) + '---\n')
+    return root
+
+
+def test_a_label_and_a_fragment_concepts_label_stay_apart(tmp_path):
+    """`report` citing `part//evidence` and `report#part` citing `evidence`
+    get two nodes, so each concept reads only its own excerpt (SPEC §5.4)."""
+    from rdflib import Literal, URIRef
+    from lokf.excerpts import excerpt_conflicts
+    from lokf.rdf import graph_of
+
+    kb = fragment_pair_at(tmp_path / 'kb')
+    assert list(excerpt_conflicts(load_bundle(kb))) == []
+    g = graph_of(kb)
+    isBasedOn, excerpt = URIRef('http://schema.org/isBasedOn'), URIRef('https://w3id.org/lokf/excerpt')
+    report, part = URIRef('https://kb.example/k/report'), URIRef('https://kb.example/k/report#part')
+    assert set(g.objects(report, isBasedOn)) == {URIRef('https://kb.example/k/report#part%2F%2Fevidence')}
+    assert set(g.objects(part, isBasedOn)) == {URIRef('https://kb.example/k/report#part//evidence')}
+    for concept, passage in ((report, 'the whole passage'), (part, 'the part passage')):
+        assert {o for n in g.objects(concept, isBasedOn) for o in g.objects(n, excerpt)} == {Literal(passage)}
     result = runner.invoke(app, ['validate', str(kb), '--shacl'])
     assert result.exit_code == 0, result.output
 

@@ -108,24 +108,30 @@ def _safe_name(concept_id: str) -> str | None:
 
 
 def _as_markdown(doc: dict) -> str:
-    """A concepts.jsonld document back as frontmatter and body, with each
-    source id the export made absolute read back as its footnote label."""
+    """A concepts.jsonld document back as frontmatter and body. The export
+    writes a local source id as its node IRI and keeps the id as authored
+    beside it; that goes back as the ``id`` the body's footnotes cite."""
     import yaml
 
+    from lokf.rdf import FOOTNOTE_KEY
+
     front = {k: v for k, v in doc.items() if k != "body"}
-    sources, concept = front.get("sources"), front.get("id")
-    if isinstance(sources, list) and isinstance(concept, str):
-        front["sources"] = [_authored_source(entry, concept) for entry in sources]
+    sources = front.get("sources")
+    if isinstance(sources, list):
+        front["sources"] = [_authored_source(entry, FOOTNOTE_KEY) for entry in sources]
+    elif isinstance(sources, dict):
+        front["sources"] = _authored_source(sources, FOOTNOTE_KEY)
     fm = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
     return f"---\n{fm}---\n\n{doc.get('body', '')}\n"
 
 
-def _authored_source(entry, concept: str):
-    from lokf.rdf import source_label
-
-    ref = entry.get("id") if isinstance(entry, dict) else None
-    label = source_label(concept, ref) if isinstance(ref, str) else None
-    return {**entry, "id": label} if label else entry
+def _authored_source(entry, key: str):
+    """*entry* with the authored id kept under *key*, if any, back as its ``id``."""
+    if not isinstance(entry, dict) or key not in entry:
+        return entry
+    authored = entry[key]
+    rest = {k: v for k, v in entry.items() if k != key}
+    return {**rest, "id": authored} if isinstance(authored, str) and authored.strip() else rest
 
 
 class RegistryTools:
