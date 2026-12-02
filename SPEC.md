@@ -287,9 +287,8 @@ yes. `refuted` is LOKF's own field, proposed for OKF in
 it moves to the OKF subset if OKF adopts it.
 
 **Source entries** (`sources[]`): `resource` (REQUIRED → `schema:url`; a URL,
-bundle-relative path, or scope descriptor), `id` (footnote join key; resolves
-against `base_iri` to mint the source node's IRI, so the same id shared across
-concepts merges into one node), `title` (`schema:name`), `author`
+bundle-relative path, or scope descriptor), `id` (footnote join key and the
+source node's IRI, see below), `title` (`schema:name`), `author`
 (`schema:author`, an actor literal), `usage_count` (`lokf:usageCount`),
 `last_modified` (`schema:dateModified` — the *source's* recency, distinct from
 `generated.at`), and `excerpt` (`lokf:excerpt` — the exact passage from
@@ -298,6 +297,25 @@ again later; `lokf validate --check-excerpts` makes that check for a local
 `resource`, §9). `excerpt` is LOKF's own field, proposed for OKF under the same name
 ([knowledge-catalog#438](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/438));
 it moves to the OKF subset if OKF adopts it.
+
+A source `id` that is not an absolute IRI or a CURIE is a label local to its
+concept, as a footnote label is local to its page; an id is a CURIE when the
+active context, published or project, defines its prefix. A label projects as
+a fragment of the concept's expanded IRI: `id: changelog` on
+`services/orders-api` becomes `<base_iri>services/orders-api#changelog`, and
+a concept IRI with a fragment of its own, as under a `base_iri` ending in
+`#`, takes `#<fragment>//<id>`. The label is percent-encoded, `/` included,
+and a path-derived Concept ID has no empty segment, so the node names no
+concept and no other concept's label. With no `base_iri` the node is the
+relative `<Concept ID>#<id>`. Two concepts may give one label to two passages
+of one file: each gets its own node and `excerpt`, and `schema:url` joins
+them. An absolute IRI or a CURIE names one node that every concept giving it
+shares, so it SHOULD carry one passage, or no `excerpt`. The toolkit writes
+each label's node IRI before JSON-LD expansion, since the published context
+alone would resolve a label against `base_iri`; `lokf export` writes it in
+`concepts.jsonld` with the authored id beside it as `footnote`, a key the
+file's context maps to null, so a registry reading the document offline gives
+the body's footnotes their `id` back (§11.4).
 
 **Exclusion entries** (`exclusions[]`, `lokf:excludes`): the materials the
 concept's author looked at and left out on purpose, a sibling of `sources`.
@@ -629,11 +647,12 @@ or an IRI under `base_iri` — because a bundle can only vouch for what it
 contains; `definedBy` and `source` are defined as taking an external resource,
 so off-site targets are not errors.
 
-A source `id` merges the same way: it resolves against `base_iri` to one source
-node that every concept citing it shares (§5.4). Concepts that give it different
-`excerpt`s each validate, but the node holds them all and the SHACL shapes allow
-it one, so `--shacl` fails. `lokf validate` warns when that happens, naming the
-id and the files; the warning does not fail validation.
+An absolute source `id` merges the same way: it names one source node that
+every concept giving it shares (§5.4). Concepts that give it different
+`excerpt`s each validate, but the SHACL shapes allow the node one, so `--shacl`
+fails. A relative `id` is local to its concept, so only that concept can give
+it two excerpts. `lokf validate` warns, naming the id and the files; the
+warning does not fail validation.
 
 ### Local resource checks
 
@@ -776,7 +795,7 @@ the registry.
 | Artifact           | Role in federation                                                     |
 |--------------------|------------------------------------------------------------------------|
 | `graph.nt`         | The whole bundle as N-Triples — the RDF a registry loads for SPARQL.    |
-| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. |
+| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. A local source `id` is written as its node IRI, the authored id beside it as `footnote` (§5.4). |
 | `graph.json`       | cytoscape.js elements — drives the (multi-bundle) graph explorer.       |
 | `datasets.jsonld`  | schema.org `Dataset` docs — discovery via Google Dataset Search.        |
 

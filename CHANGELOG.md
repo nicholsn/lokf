@@ -20,6 +20,15 @@ with the 0.x caveat that a minor release may tighten validation.
   errors in individual documents, and distinguish invalid content from an
   unavailable check.
 
+### Changed
+
+- A relative `sources[].id` names the node `<concept IRI>#<id>`, so two
+  concepts quoting one file under one label no longer share a node and its
+  excerpts (SPEC §5.4). An absolute IRI or CURIE still names a shared node.
+  Source IRIs change for every bundle with a relative id; `lokf export`
+  writes them absolute in `concepts.jsonld`, the authored id beside each as
+  `footnote`.
+
 ## [0.11.0] — 2026-11-22
 
 ### Added
