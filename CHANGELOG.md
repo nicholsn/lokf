@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- A domain slot named like a prefix, such as a `schema` slot, no longer
+  breaks every CURIE that uses that prefix: the context writes those CURIEs
+  out in full, so `title` still projects as `schema:name`.
+
 ## [0.12.0] — 2026-12-12
 
 ### Added

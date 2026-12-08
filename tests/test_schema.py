@@ -652,6 +652,38 @@ def test_schema_context_keeps_a_domain_slot_named_like_a_parameter_type():
     assert ctx["time"] == {"@id": "https://w3id.org/lokf/TimeParameter"}
 
 
+def test_schema_context_expands_a_prefix_a_slot_shadows():
+    """A domain slot named `schema` takes the `schema` prefix's key, so every
+    `schema:` CURIE in the context is written out in full."""
+    pytest.importorskip("linkml")
+    ctx = schema_context(FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml")
+    assert ctx["schema"] == {"@id": "https://ex.org/schema/domain/schema"}
+    assert ctx["title"] == {"@id": "http://schema.org/name"}
+    assert not any(
+        str(item).startswith("schema:")
+        for value in ctx.values()
+        for item in (value.values() if isinstance(value, dict) else [value])
+    )
+
+
+def test_a_slot_named_like_a_prefix_projects_lokf_terms(tmp_path):
+    """The concept's title still projects as schema:name."""
+    pytest.importorskip("linkml")
+    from rdflib import URIRef
+
+    from lokf.model import load_bundle
+
+    (tmp_path / "index.md").write_text("---\nbase_iri: https://example.org/kb/\ntitle: KB\n---\n")
+    (tmp_path / "ext.md").write_text(
+        "---\ntype: Extension\ntitle: An extension\nschema: https://example.org/ext.json\n---\nBody\n"
+    )
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    graph = load_bundle(tmp_path).graph(schema=schema)
+    node = URIRef("https://example.org/kb/ext")
+    assert graph.value(node, URIRef("http://schema.org/name")) is not None
+    assert graph.value(node, URIRef("https://ex.org/schema/domain/schema")) is not None
+
+
 def test_replacement_slot_and_enum(vocab):
     assert vocab.relation_slots["isReplacedBy"].uri == "http://purl.org/dc/terms/isReplacedBy"
     assert vocab.relation_types["isReplacedBy"].is_slot
