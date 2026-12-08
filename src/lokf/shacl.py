@@ -68,6 +68,14 @@ def build_shapes(schema: str | Path, *, inputs: SchemaInputs | None = None) -> G
             if slot is None:
                 continue
             term = context.get(slot.name, {})
+            iri_valued = term == '@type' or (isinstance(term, dict)
+                                             and term.get('@type') in ('@id', '@vocab'))
+            # A pattern on an IRI-valued slot is written against the CURIE an
+            # author types, but the graph holds the expanded IRI, which never
+            # matches it. JSON Schema checks the pattern on the frontmatter.
+            if iri_valued:
+                graph.remove((prop, SH.pattern, None))
+                graph.remove((prop, SH.flags, None))
             if term == '@type':
                 graph.set((prop, SH.path, RDF.type))
                 for predicate in (SH.datatype, SH.nodeKind, SH.maxCount):
@@ -90,7 +98,7 @@ def build_shapes(schema: str | Path, *, inputs: SchemaInputs | None = None) -> G
                 enum = view.get_enum(slot.range)
                 values = []
                 for key, value in enum.permissible_values.items():
-                    if term == '@type' or (isinstance(term, dict) and term.get('@type') in ('@id', '@vocab')):
+                    if iri_valued:
                         iri = (view.expand_curie(value.meaning) if value.meaning
                                else context.get('@vocab', 'https://w3id.org/lokf/') + key)
                         values.append(URIRef(iri))

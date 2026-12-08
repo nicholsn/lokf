@@ -155,3 +155,14 @@ def test_distribution_checksum_projection_validates_and_rejects_bad_fields(tmp_p
     checksum = next(graph.subjects(RDF.type, URIRef(spdx + 'Checksum')))
     graph.remove((checksum, URIRef(spdx + 'algorithm'), None))
     assert not validate_graph(graph, shapes, BASE, bundle.by_iri())[0]
+
+
+@pytest.mark.parametrize(('code', 'conforms'), [('AB', True), ('ab', False)])
+def test_a_pattern_on_an_iri_slot_is_left_to_json_schema(tmp_path, code, conforms):
+    """The pattern on an IRI-valued slot names the CURIE, which the graph
+    expands, so the shapes drop it; a text slot keeps its pattern."""
+    schema = ROOT / 'tests/fixtures/domain-vocabulary/patterns-an-iri-slot.yaml'
+    b = make_bundle(tmp_path, message={'type': 'Message', 'title': 'Message',
+                                       'member_field': 'field:452', 'code': code})
+    ok, _, report = validate_graph(b.graph(schema=schema), build_shapes(schema), BASE, b.by_iri())
+    assert ok is conforms, report
