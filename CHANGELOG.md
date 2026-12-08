@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf validate --shacl` no longer makes an optional slot with a
+  `minimum_cardinality` required. The shapes check the minimum only on a
+  list that has a value, as JSON Schema does.
+
 ## [0.12.0] — 2026-12-12
 
 ### Added
