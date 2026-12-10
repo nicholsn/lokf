@@ -142,3 +142,29 @@ def test_registry_routes_encoded_filenames(tmp_path):
     record = registry.resolve(uri)
     assert record.concept_id == "items/é #%25"
     assert record.source_url == "https://src.example/items/%C3%A9%20%23%2525.md"
+
+
+@pytest.mark.parametrize("base", ["https://example.org/kb#", "https://example.org/kb/"])
+def test_resource_fragment_survives_export(tmp_path, base):
+    from rdflib import Literal
+    from rdflib.namespace import XSD
+    from typer.testing import CliRunner
+    from lokf.cli import app
+
+    root = tmp_path / "kb"
+    write(root, "index.md", f'okf_version: "0.3"\nbase_iri: "{base}"')
+    write(root, "notes/claim.md", 'type: Note\nsources: [{id: cite, resource: "/proof.md?view=full#passage"}]')
+    write(root, "proof.md", body="# Passage\n")
+    out = tmp_path / "export"
+    runner = CliRunner()
+    validation = runner.invoke(app, ["validate", str(root), "--check-resources"])
+    assert validation.exit_code == 0, validation.output
+    result = runner.invoke(app, ["export", str(root), "-d", str(out)])
+    assert result.exit_code == 0, result.output
+    resource = "https://example.org/kb/proof.md?view=full#passage"
+    graph = Graph().parse(out / "graph.nt", format="nt")
+    jsonld = Graph().parse(out / "concepts.jsonld", format="json-ld")
+    assert graph.isomorphic(jsonld)
+    predicate = URIRef("http://schema.org/url")
+    assert set(graph.objects(None, predicate)) == {Literal(resource, datatype=XSD.anyURI)}
+    assert (URIRef(base + "notes/claim"), DCTERMS.relation, URIRef(base + "proof")) in graph

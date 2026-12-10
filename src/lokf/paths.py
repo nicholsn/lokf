@@ -114,7 +114,11 @@ def projected_doc(bundle, concept):
             # Keep the resource's file URI distinct from its concept's RDF id.
             uri = urlsplit(value)
             suffix = ("?" + uri.query if uri.query else "") + ("#" + uri.fragment if uri.fragment else "")
-            entry[key] = bundle.resolve(quote(relative, safe="/") + suffix)
+            # File URLs need a directory base so they can carry their own fragment.
+            base = bundle.projection_base
+            if base.endswith("#"):
+                base = base[:-1].rstrip("/") + "/"
+            entry[key] = base + quote(relative, safe="/") + suffix
 
     for field in ("resource", "computation"):
         resolve_field(doc, field)
