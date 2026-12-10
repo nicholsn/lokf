@@ -108,12 +108,29 @@ def _safe_name(concept_id: str) -> str | None:
 
 
 def _as_markdown(doc: dict) -> str:
-    """A concepts.jsonld document back as frontmatter and body."""
+    """A concepts.jsonld document back as frontmatter and body. A source id
+    the export rewrote goes back as authored, so the body's footnotes join it."""
     import yaml
 
+    from lokf.rdf import FOOTNOTE_KEY
+
     front = {k: v for k, v in doc.items() if k != "body"}
+    sources = front.get("sources")
+    if isinstance(sources, list):
+        front["sources"] = [_authored_source(entry, FOOTNOTE_KEY) for entry in sources]
+    elif isinstance(sources, dict):
+        front["sources"] = _authored_source(sources, FOOTNOTE_KEY)
     fm = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
     return f"---\n{fm}---\n\n{doc.get('body', '')}\n"
+
+
+def _authored_source(entry, key: str):
+    """*entry* with the authored id kept under *key*, if any, back as its ``id``."""
+    if not isinstance(entry, dict) or key not in entry:
+        return entry
+    authored = entry[key]
+    rest = {k: v for k, v in entry.items() if k != key}
+    return {**rest, "id": authored} if isinstance(authored, str) and authored.strip() else rest
 
 
 class RegistryTools:
