@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
+from urllib.parse import quote, urldefrag, urljoin
 
 from lokf.parse import parse_concept, parse_index_text
 from lokf.schema import SchemaSource, projection_schema, schema_context
@@ -59,6 +61,116 @@ def _strip_context(obj):
     return obj
 
 
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+# What a local source label keeps unencoded. `/` is not among them, so `//`
+# never comes from a label.
+_LABEL_SAFE = "?:@!$&'()*+,;=-._~"
+#: The key under which `lokf export` keeps a local source id as authored beside
+#: the node IRI; the file's context maps it to null.
+FOOTNOTE_KEY = "footnote"
+
+
+def context_prefixes(context=None) -> dict[str, str]:
+    """The prefixes a JSON-LD context defines, by name. *context* is a
+    mapping, a list of them, or None for the published context."""
+    if context is None:
+        from lokf.schema import load_context
+
+        context = load_context()
+    out: dict[str, str] = {}
+    for part in context if isinstance(context, list) else [context]:
+        if not isinstance(part, dict):
+            continue
+        part = part.get("@context", part)
+        for term, value in part.items() if isinstance(part, dict) else ():
+            if term.startswith("@") or ":" in term:
+                continue
+            if isinstance(value, str) and value[-1:] in ":/?#[]@":
+                out[term] = value
+            elif isinstance(value, dict) and value.get("@prefix") is True and isinstance(value.get("@id"), str):
+                out[term] = value["@id"]
+    return out
+
+
+def _names_node(ref: str, prefixes: dict[str, str]) -> bool:
+    """Whether *ref* is a CURIE, blank node or absolute IRI, as JSON-LD reads it."""
+    prefix, sep, suffix = ref.partition(":")
+    return bool(sep) and (prefix in prefixes or prefix == "_" or bool(_SCHEME.match(ref)))
+
+
+def _expand(ref: str, prefixes: dict[str, str], base: str | None) -> str:
+    """*ref* expanded as JSON-LD expands an ``@id`` (prefix, absolute, relative)."""
+    prefix, sep, suffix = ref.partition(":")
+    if sep and prefix in prefixes and not suffix.startswith("//"):
+        return prefixes[prefix] + suffix
+    if sep and prefix == "_":
+        return ref
+    return urljoin(base or "", ref)
+
+
+def _owner_prefix(concept: str) -> str:
+    """What a local source label follows in its node IRI (SPEC §5.4)."""
+    url, fragment = urldefrag(concept)
+    return f"{url}#{fragment}//" if fragment else f"{url}#"
+
+
+def source_node_iri(concept_iri: str | None, ref: str, base: str | None = None,
+                    context=None, *, prefixes: dict[str, str] | None = None) -> str:
+    """The IRI of the source node a ``sources[].id`` names (SPEC §5.4).
+
+    A CURIE or absolute IRI names a shared node, expanded under *context*
+    (default: the published one). Any other id is a label local to its
+    concept: ``<concept IRI>#<id>``, or ``<concept IRI>//<id>`` when the
+    concept IRI has a fragment already. The label is percent-encoded, ``/``
+    included, so ``//`` never comes from a label, and a path-derived Concept
+    ID has no empty segment, so ``//`` names no concept. A relative concept
+    IRI gives a relative node IRI.
+
+    Raises ``ValueError`` for an id that is not a valid IRI reference.
+    """
+    if prefixes is None:
+        prefixes = context_prefixes(context)
+    if _names_node(ref, prefixes):
+        return _expand(ref, prefixes, base)
+    if not concept_iri:
+        return urljoin(base or "", ref)
+    concept = _expand(concept_iri, prefixes, base)
+    return _owner_prefix(concept) + quote(ref, safe=_LABEL_SAFE)
+
+
+def with_source_nodes(docs: list[dict], base: str | None = None, context=None, *,
+                      authored: str | None = None) -> list[dict]:
+    """Copies of *docs* with each local ``sources[].id`` made absolute by
+    :func:`source_node_iri` under *context*, since JSON-LD would resolve it
+    against the document base. A blank or invalid id is left for JSON-LD to
+    report. With *authored*, a rewritten entry keeps the id as written under
+    that key.
+    """
+    prefixes = context_prefixes(context)
+    out = []
+    for doc in docs:
+        sources = doc.get("sources")
+        concept = doc.get("id")
+        if not isinstance(sources, (list, dict)) or not isinstance(concept, str):
+            out.append(doc)
+            continue
+        entries = []
+        for entry in sources if isinstance(sources, list) else [sources]:
+            ref = entry.get("id") if isinstance(entry, dict) else None
+            if isinstance(ref, str) and ref.strip() and not _names_node(ref, prefixes):
+                try:
+                    node = source_node_iri(concept, ref, base, prefixes=prefixes)
+                except ValueError:
+                    pass
+                else:
+                    entry = {**entry, "id": node}
+                    if authored:
+                        entry[authored] = ref
+            entries.append(entry)
+        out.append({**doc, "sources": entries if isinstance(sources, list) else entries[0]})
+    return out
+
+
 def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     """Type an unknown ``type`` as ``Concept``, keeping the producer's string.
 
@@ -78,12 +190,13 @@ def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     return out
 
 
-def jsonld_nodes(docs, schema: SchemaSource = None) -> list[dict]:
+def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, authored=None) -> list[dict]:
     """Use the declared vocabulary and trusted context for exported concept nodes."""
     from lokf.schema import vocabulary
 
     classes = set(vocabulary(schema).classes)
-    return [_as_declared_type(_strip_context(doc), classes) for doc in docs]
+    nodes = with_source_nodes(docs, base, context, authored=authored)
+    return [_as_declared_type(_strip_context(doc), classes) for doc in nodes]
 
 
 def docs_to_graph(
@@ -99,9 +212,9 @@ def docs_to_graph(
     :meth:`lokf.model.Bundle.graph` and :func:`graph_of`.
 
     ``base`` (normally the bundle's ``base_iri``) anchors relative ``@id``
-    values — concept ids are injected absolute, but OKF v0.2 ``sources[].id``
-    keys are relative and would otherwise resolve against the local file
-    system.
+    values. Concept ids are injected absolute. A relative ``sources[].id`` is
+    a label local to its concept and becomes ``<concept IRI>#<id>``
+    (:func:`source_node_iri`).
 
     ``schema`` is a domain vocabulary to project under. Its context replaces the
     published one unless *context* is given, and its classes count as
@@ -113,7 +226,7 @@ def docs_to_graph(
 
     schema = projection_schema(schema)
     ctx = context if context is not None else schema_context(schema)
-    docs = jsonld_nodes(docs, schema)
+    docs = jsonld_nodes(docs, schema, base=base, context=ctx)
     g = Graph()
     g.parse(
         data=json.dumps({"@context": ctx, "@graph": docs}),
@@ -322,6 +435,13 @@ def _sorted_jsonld(text: str) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def _sorted_nt(g):
+    # Split on newlines only: N-Triples escapes them, but writes other
+    # line breaks a literal may hold (U+2028, U+0085, form feed) as they are.
+    text = g.serialize(format="nt")
+    return "\n".join(sorted(line for line in text.split("\n") if line.strip())) + "\n"
+
+
 def serialize_graph(g, fmt: str = "ttl", prefixes: dict[str, str] | None = None) -> str:
     """Serialize *g* to RDF text in *fmt*, the same bytes for the same graph.
 
@@ -337,14 +457,12 @@ def serialize_graph(g, fmt: str = "ttl", prefixes: dict[str, str] | None = None)
     g = relabel_bnodes(g)
     for prefix, ns in (prefixes or {}).items():
         g.bind(prefix, ns, override=True, replace=True)
+    if rdflib_fmt == "nt":
+        return _sorted_nt(g)
     data = g.serialize(format=rdflib_fmt)
     text = data if isinstance(data, str) else data.decode("utf-8")
     if rdflib_fmt == "json-ld":
         text = _sorted_jsonld(text)
-    if rdflib_fmt == "nt":
-        # Split on newlines only: N-Triples escapes them, but writes other
-        # line breaks a literal may hold (U+2028, U+0085, form feed) as they are.
-        text = "\n".join(sorted(line for line in text.split("\n") if line.strip())) + "\n"
     return text
 
 

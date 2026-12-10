@@ -404,3 +404,10 @@ def test_lokf_version_alone_selects_okf_03_rules_and_strict_validation(tmp_path)
     report = validate_bundle(tmp_path)
     assert not report.open_okf and report.outcome == "invalid"
     assert any(d["code"] == "index.frontmatter" for d in report.diagnostics)
+
+
+def test_plain_indexless_bundle_validates_without_declaring_a_profile(tmp_path):
+    (tmp_path / "about.md").write_text("# About this collection\n")
+    (tmp_path / "item.md").write_text("---\ntype: Field Note\nx-local: {origin: desk}\n---\n")
+    report = validate_bundle(tmp_path, strict=True)
+    assert report.open_okf and report.outcome == "valid" and report.concept_count == 1

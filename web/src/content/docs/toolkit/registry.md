@@ -41,9 +41,9 @@ directory; `-r` names another manifest.
 lokf registry init
 # -> wrote lokf-registry.yaml
 lokf registry add acme --source-base https://github.com/nicholsn/lokf/tree/main/examples/acme-knowledge
-# -> registered https://acme.example/knowledge/ (167 triples) in lokf-registry.yaml
+# -> registered https://acme.example/knowledge/ (171 triples) in lokf-registry.yaml
 lokf registry list
-# -> https://acme.example/knowledge/  Acme Knowledge Bundle  167 triples  ok
+# -> https://acme.example/knowledge/  Acme Knowledge Bundle  171 triples  ok
 ```
 
 The manifest is a `dcat:Catalog`; each entry is a `void:Dataset` keyed by its
@@ -58,7 +58,7 @@ repos:
   source_base: https://github.com/nicholsn/lokf/tree/main/examples/acme-knowledge
   path: acme
   void:
-    triples: 167
+    triples: 171
     class_partition:
       AttestedComputation: 1
       Dataset: 1
@@ -102,7 +102,7 @@ loaded or a target does not resolve.
 
 ```bash
 lokf registry build --out-dir out
-# -> wrote out/federation.nq (167 quads, 1 of 1 members)
+# -> wrote out/federation.nq (171 quads, 1 of 1 members)
 # -> unowned: https://wiki.acme.example/rfc/metric-defs (asserted in https://acme.example/knowledge/ via http://www.w3.org/2000/01/rdf-schema#isDefinedBy)
 ```
 
@@ -113,7 +113,7 @@ asserted it:
 ```bash
 lokf registry query 'SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g'
 # g                                n
-# https://acme.example/knowledge/  167
+# https://acme.example/knowledge/  171
 ```
 
 `serve` publishes the same store as a SPARQL endpoint with the graph

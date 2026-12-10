@@ -19,10 +19,25 @@ with the 0.x caveat that a minor release may tighten validation.
   current verification tiers, file-relative paths, concept discovery and
   computation-definition lookup. See the [migration plan](.github/OKF_0_3_SUPPORT_PLAN.md).
 
+- The new `lokf snapshot capture` and `lokf snapshot mcp` commands retain
+  revisioned bundle and registry reads. Agents can pin Markdown, RDF queries
+  and vocabulary metadata to the same capture across server restarts.
 - The bundle MCP server exposes `validate_bundle`, backed by the same Python
   validator as `lokf validate`. Agents can inspect which checks ran, locate
   errors in individual documents, and distinguish invalid content from an
   unavailable check.
+- `lokf validate --strict` fails on a content warning, such as one source id
+  with different excerpts; a warning that a check left something unchecked
+  stays a warning. MCP's `validate_bundle` takes `strict` too.
+
+### Changed
+
+- A relative `sources[].id` names the node `<concept IRI>#<id>`, so two
+  concepts quoting one file under one label no longer share a node and its
+  excerpts (SPEC §5.4). An absolute IRI or CURIE still names a shared node.
+  Source IRIs change for every bundle with a relative id; `lokf export`
+  writes them absolute in `concepts.jsonld`, the authored id beside each as
+  `footnote`.
 
 ## [0.11.0] — 2026-11-22
 

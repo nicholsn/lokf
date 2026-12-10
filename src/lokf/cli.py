@@ -223,6 +223,11 @@ def validate(
         "duplicate - each validate on their own and then merge into one "
         "subject in the graph, which neither JSON Schema nor SHACL can see.",
     ),
+    strict: bool = typer.Option(
+        False, "--strict",
+        help="Fail on a content warning, such as one source id with different "
+        "excerpts. A warning that a check left something unchecked stays a warning.",
+    ),
 ) -> None:
     """Validate a local OKF or LOKF bundle.
 
@@ -261,6 +266,9 @@ def validate(
     ``id`` that concepts give different excerpts is a warning: the id is one
     node in the graph, and ``--shacl`` allows it one excerpt.
 
+    ``--strict`` turns these content warnings into errors. A warning that a
+    check left something unchecked stays a warning.
+
     LOKF schema checks need LinkML, available with ``pip install
     'lokf[build]'`` (or ``uvx --from 'lokf[build]' lokf validate ...``).
     """
@@ -268,7 +276,7 @@ def validate(
 
     report = validate_bundle(bundle_dir, schema=schema, check_ids=check_ids, check_refs=check_refs,
                              shacl=shacl, check_resources=check_resources, check_excerpts=check_excerpts,
-                             root=root, emit=_err)
+                             root=root, strict=strict, emit=_err)
     if report.exit_code:
         raise typer.Exit(report.exit_code)
     schema = report.selected_schema
@@ -848,12 +856,10 @@ def export(
         json.dumps(dataset_search_jsonld(bundle, vocab), indent=2), encoding="utf-8"
     )
     (out_dir / "graph.nt").write_text(rdf.serialize(bundle_dir, "nt", schema=schema), encoding="utf-8")
-    # The context is paired with an @base entry (the bundle's base_iri) so the
-    # document is self-contained: relative @ids like OKF v0.2 `sources[].id`
-    # resolve identically for any consumer, matching graph.nt.
-    ctx = schema_context(schema)
-    ctx = [ctx, {"@base": bundle.projection_base}]
-    docs = rdf.jsonld_nodes((bundle.projected_doc(c) for c in bundle.concepts), schema)
+    # Preserve footnote labels for Markdown readers without adding RDF triples.
+    ctx = [schema_context(schema), {"@base": bundle.projection_base, rdf.FOOTNOTE_KEY: None}]
+    docs = rdf.jsonld_nodes((bundle.projected_doc(c) for c in bundle.concepts), schema,
+                           base=bundle.projection_base, context=ctx, authored=rdf.FOOTNOTE_KEY)
     (out_dir / "concepts.jsonld").write_text(
         json.dumps({"@context": ctx, "@graph": docs}, indent=2),
         encoding="utf-8",
@@ -885,6 +891,43 @@ def mcp() -> None:
     from lokf.mcp_server import main as run_mcp
 
     run_mcp()
+
+
+snapshot_app = typer.Typer(help="Capture and read immutable knowledge revisions.", no_args_is_help=True)
+app.add_typer(snapshot_app, name="snapshot")
+
+
+@snapshot_app.command("capture")
+def snapshot_capture(
+    source: Path = typer.Argument(..., exists=True, help="Bundle directory or registry manifest."),
+    store: Path = typer.Option(..., "--store", dir_okay=False, help="SQLite file retaining captured revisions."),
+    clear_member: list[str] = typer.Option([], "--clear-member", help="Permit this sensitive member in the store."),
+) -> None:
+    """Capture all members and advance the head after the complete capture succeeds."""
+    from lokf.snapshots import capture_snapshot
+
+    try:
+        receipt = capture_snapshot(source, store, cleared_members=clear_member)
+    except Exception as exc:
+        _err(f"cannot capture snapshot: {exc}")
+        raise typer.Exit(1)
+    typer.echo(json.dumps(receipt, indent=2))
+
+
+@snapshot_app.command("mcp")
+def snapshot_mcp(
+    store: Path = typer.Option(..., "--store", exists=True, dir_okay=False, help="Snapshot store to read."),
+) -> None:
+    """Serve captured documents, graphs and vocabularies over read-only stdio MCP."""
+    import sqlite3
+    from lokf.snapshots import SnapshotReader, build_server
+
+    try:
+        reader = SnapshotReader(store)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        _err(f"cannot open snapshot store: {exc}")
+        raise typer.Exit(1)
+    build_server(reader).run(transport="stdio")
 
 
 # ---------------------------------------------------------------------------

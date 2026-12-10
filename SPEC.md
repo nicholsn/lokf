@@ -297,9 +297,8 @@ yes. `refuted` is LOKF's own field, proposed for OKF in
 it moves to the OKF subset if OKF adopts it.
 
 **Source entries** (`sources[]`): `resource` (REQUIRED → `schema:url`; a URL,
-file-relative or root-relative path, or scope descriptor), `id` (footnote join key; resolves
-against `base_iri` to mint the source node's IRI, so the same id shared across
-concepts merges into one node), `title` (`schema:name`), `author`
+file-relative or root-relative path, or scope descriptor), `id` (footnote join key and the
+source node's IRI, see below), `title` (`schema:name`), `author`
 (`schema:author`, an actor literal), `usage_count` (`lokf:usageCount`),
 `last_modified` (`schema:dateModified` — the *source's* recency, distinct from
 `generated.at`), and `excerpt` (`lokf:excerpt` — the exact passage from
@@ -308,6 +307,27 @@ again later; `lokf validate --check-excerpts` makes that check for a local
 `resource`, §9). `excerpt` is LOKF's own field, proposed for OKF under the same name
 ([knowledge-catalog#438](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/438));
 it moves to the OKF subset if OKF adopts it.
+
+A source `id` that is not an absolute IRI or a CURIE is a label local to its
+concept, as a footnote label is local to its page; an id is a CURIE when the
+active context, published or project, defines its prefix, and any other
+`scheme:` id, such as `rfc:7231`, is an absolute IRI. A label projects as a
+fragment of the concept's expanded IRI: `id: changelog` on
+`services/orders-api` becomes `<base_iri>services/orders-api#changelog`, and
+a concept IRI with a fragment of its own, as under a `base_iri` ending in
+`#`, takes `#<fragment>//<id>`. The label is percent-encoded, `/` included,
+and a path-derived Concept ID has no empty segment, so the node names no
+concept and no other concept's label. Without a public `base_iri`, the toolkit resolves the
+concept against the bundle directory’s file URI (§7.1). Two concepts may give one label to two passages
+of one file: each gets its own node and `excerpt`, and `schema:url` joins
+them. An absolute IRI or a CURIE names one node that every concept giving it
+shares, so it SHOULD carry one passage, or no `excerpt`; another passage of
+the same `resource` takes an id of its own. The toolkit writes each label's
+node IRI before JSON-LD expansion, since the published context alone would
+resolve a label against `base_iri`; `lokf export` writes it in
+`concepts.jsonld` with the authored id beside it as `footnote`, a key the
+file's context maps to null, so a registry reading the document offline gives
+the body's footnotes their `id` back (§11.4).
 
 **Exclusion entries** (`exclusions[]`, `lokf:excludes`): the materials the
 concept's author looked at and left out on purpose, a sibling of `sources`.
@@ -502,7 +522,10 @@ concept frontmatter (YAML)  +  lokf.context.jsonld  =  JSON-LD
 
 The context maps fields on an individual document. A bundle-aware projection
 also mints missing IDs, resolves paths against their source files, and extracts
-Markdown edges (§5.3). Use `lokf convert` or `Bundle.graph()` for that graph.
+Markdown edges (§5.3). For a hash namespace such as `https://example.org/kb#`,
+concept IDs use the fragment, while local file URLs use the directory
+`https://example.org/kb/`. A citation to `proof.md#passage` thus retains
+its passage anchor at `https://example.org/kb/proof.md#passage`. Use `lokf convert` or `Bundle.graph()` for that graph.
 When a bundle has no public base IRI, local projection uses its directory’s
 `file:` URI. Set `base_iri` before publishing portable identifiers.
 
@@ -606,11 +629,10 @@ A bundle is **LOKF v0.3 conformant** if:
 As in OKF, consumers MUST be permissive: missing optional fields, unknown `type`
 values, unknown frontmatter keys, and broken cross-links MUST NOT cause rejection.
 `lokf convert`, `query` and `serve` are consumers in this sense and accept any
-conformant bundle. For a plain bundle declaring `okf_version: "0.3"` with
-no `lokf_version` or selected domain vocabulary, `lokf validate` checks OKF
-input and can warn about incomplete entries. Other bundles use strict
-producer validation against the LinkML model, as does any bundle for which
-a domain vocabulary is selected.
+conformant bundle. `lokf validate` checks plain OKF input when the bundle
+declares `okf_version: "0.3"`, or when it omits the version and has no LOKF
+namespace or context. The root index is optional. A `lokf_version` or a
+selected domain vocabulary selects the LOKF producer checks. Older Linked Data bundles also use the LinkML producer checks.
 
 ---
 
@@ -655,11 +677,16 @@ For a deprecated concept, `--check-refs` also checks that a local
 `superseded_by` path identifies a concept. A directory, asset or untyped
 Markdown file cannot serve as a replacement.
 
-A source `id` merges the same way: it resolves against `base_iri` to one source
-node that every concept citing it shares (§5.4). Concepts that give it different
-`excerpt`s each validate, but the node holds them all and the SHACL shapes allow
-it one, so `--shacl` fails. `lokf validate` warns when that happens, naming the
-id and the files; the warning does not fail validation.
+An absolute source `id` merges the same way: it names one source node that
+every concept giving it shares (§5.4). Concepts that give it different
+`excerpt`s each validate, but the SHACL shapes allow the node one, so `--shacl`
+fails. A relative `id` is local to its concept, so only that concept can give
+it two excerpts. `lokf validate` warns, naming the id and the files. Under
+`--strict` every content warning is an error: this one, an unresolvable `id`
+on a source with an `excerpt` (the only sources whose ids the check reads), a
+material both used and excluded, a duplicate or out-of-order log heading. A
+warning that a check left something unchecked, such as a scope
+description or a file too large to search, stays a warning.
 
 ### Local resource checks
 
@@ -792,7 +819,7 @@ the registry.
 | Artifact           | Role in federation                                                     |
 |--------------------|------------------------------------------------------------------------|
 | `graph.nt`         | The whole bundle as N-Triples — the RDF a registry loads for SPARQL.    |
-| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. |
+| `concepts.jsonld`  | Every concept's frontmatter + body under one `@context`/`@graph` — offline access to a concept's *source document* without re-fetching markdown. A local source `id` is written as its node IRI, the authored id beside it as `footnote` (§5.4). |
 | `graph.json`       | cytoscape.js elements — drives the (multi-bundle) graph explorer.       |
 | `datasets.jsonld`  | schema.org `Dataset` docs — discovery via Google Dataset Search.        |
 
@@ -822,7 +849,7 @@ repos:
       concepts: https://acme.example/knowledge/concepts.jsonld # offline document access
       archive:  https://acme.example/releases/knowledge-v1.zip # the release it was registered from
     checksum: sha256:…                               # digest of that archive
-    void: { triples: 167, class_partition: { Metric: 1, Dataset: 1, GlossaryTerm: 1, AttestedComputation: 1 } }
+    void: { triples: 171, class_partition: { Metric: 1, Dataset: 1, GlossaryTerm: 1, AttestedComputation: 1 } }
     id_index:                                        # explicit `id:` IRIs outside base_iri → Concept ID
       https://acme.example/legacy/wau: metrics/weekly-active-users
     status: ok

@@ -286,3 +286,73 @@ def test_checkout_and_archive_use_declared_delimiter_rules(tmp_path, archived):
         assert tools.read_document(A + "note")["trust"] is None
     finally:
         tools.close()
+
+
+def test_read_document_from_concepts_jsonld_keeps_the_footnote_label(tmp_path):
+    """The export writes a local source id absolute; the Markdown read back
+    from concepts.jsonld gives the label the body's footnote cites."""
+    from typer.testing import CliRunner
+
+    from lokf.cli import app
+    from lokf.parse import parse_concept_text
+
+    acme = pathlib.Path(__file__).resolve().parents[1] / "examples" / "acme-knowledge"
+    out = tmp_path / "site"
+    result = CliRunner().invoke(app, ["export", str(acme), "-d", str(out)])
+    assert result.exit_code == 0, result.output
+    reg = Registry(path=tmp_path / "lokf-registry.yaml", title="Acme")
+    reg.add(entry_for_bundle(acme))
+    reg.repos[0].path = None
+    reg.repos[0].source_base = ""
+    reg.repos[0].distribution = {"concepts": str(out / "concepts.jsonld")}
+    tools = RegistryTools(reg, GraphStore.from_registry(reg))
+    try:
+        doc = tools.read_document("https://acme.example/knowledge/metrics/weekly-active-users")
+    finally:
+        tools.close()
+    assert doc["read_from"] == "concepts.jsonld", doc
+    assert "[^metric-defs-rfc]" in doc["markdown"]
+    ids = [s.get("id") for s in parse_concept_text(doc["markdown"], doc["path"])["sources"]]
+    assert "metric-defs-rfc" in ids
+
+
+def test_read_document_from_concepts_jsonld_gives_each_source_its_authored_id(tmp_path):
+    """A label comes back as the label, an absolute id as itself, even one
+    spelled like a label's node."""
+    from typer.testing import CliRunner
+
+    from lokf.cli import app
+    from lokf.parse import parse_concept_text
+
+    base = "https://kb.example/k/"
+    absolute = base + "b#paper"
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "index.md").write_text(f"---\nbase_iri: {base}\ntitle: KB\n---\n", encoding="utf-8")
+    for name, ref in (("a", "paper"), ("b", absolute)):
+        (kb / f"{name}.md").write_text(
+            f"---\ntype: Concept\ntitle: {name}\nsources:\n  - id: {ref}\n    resource: https://ex.org/paper\n"
+            f"---\n# {name}\n\nA claim.[^{ref}]\n", encoding="utf-8")
+    out = tmp_path / "site"
+    result = CliRunner().invoke(app, ["export", str(kb), "-d", str(out)])
+    assert result.exit_code == 0, result.output
+    exported = json.loads((out / "concepts.jsonld").read_text(encoding="utf-8"))
+    assert exported["@context"][1] == {"@base": base, "footnote": None}
+    sources = {d["id"]: d["sources"][0] for d in exported["@graph"]}
+    assert sources[base + "a"] == {"id": base + "a#paper", "resource": "https://ex.org/paper", "footnote": "paper"}
+    assert sources[base + "b"] == {"id": absolute, "resource": "https://ex.org/paper"}
+    reg = Registry(path=tmp_path / "lokf-registry.yaml", title="KB")
+    reg.add(entry_for_bundle(kb))
+    reg.repos[0].path = None
+    reg.repos[0].source_base = ""
+    reg.repos[0].distribution = {"concepts": str(out / "concepts.jsonld")}
+    tools = RegistryTools(reg, GraphStore.from_registry(reg))
+    try:
+        for name, ref in (("a", "paper"), ("b", absolute)):
+            doc = tools.read_document(base + name)
+            assert doc["read_from"] == "concepts.jsonld", doc
+            parsed = parse_concept_text(doc["markdown"], doc["path"])
+            assert parsed["sources"] == [{"id": ref, "resource": "https://ex.org/paper"}]
+            assert f"[^{ref}]" in parsed["body"]
+    finally:
+        tools.close()

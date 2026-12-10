@@ -251,13 +251,15 @@ class Bundle:
         return out
 
     def to_jsonld(self, context: dict | None = None, schema: SchemaSource = None) -> list[dict]:
-        """Each concept's frontmatter as a JSON-LD document (context attached)."""
+        """Each concept's frontmatter as a JSON-LD document (context attached),
+        its local source ids absolute as in :meth:`graph`."""
         from lokf.rdf import jsonld_nodes
 
         schema = projection_schema(schema)
         ctx = context if context is not None else schema_context(schema)
         ctx = {**ctx, "@base": self.projection_base}
-        docs = jsonld_nodes((self.projected_doc(c) for c in self.concepts), schema)
+        docs = jsonld_nodes((self.projected_doc(c) for c in self.concepts), schema,
+                           base=self.projection_base, context=ctx)
         return [{**doc, "@context": ctx} for doc in docs]
 
     def graph(self, context: dict | None = None, schema: SchemaSource = None):
@@ -284,7 +286,7 @@ def load_bundle(path: str | pathlib.Path) -> Bundle:
     return _load_bundle_files(root, markdown_files, root / "index.md" in markdown_files)
 
 
-def bundle_markdown_files(root: pathlib.Path) -> list[pathlib.Path]:
+def bundle_markdown_files(root: pathlib.Path, *, for_snapshot: bool = False) -> list[pathlib.Path]:
     """Collect visible Markdown files without following links outside the bundle."""
     files = []
     pending = [root]
@@ -302,27 +304,35 @@ def bundle_markdown_files(root: pathlib.Path) -> list[pathlib.Path]:
                         try:
                             target = path.resolve(strict=True)
                         except (FileNotFoundError, RuntimeError):
+                            if for_snapshot:
+                                raise ValueError(f"Cannot capture unresolved Markdown link: {path}")
                             continue
-                        if not target.is_relative_to(boundary) or any(
+                        if not target.is_relative_to(boundary):
+                            if for_snapshot:
+                                raise ValueError(f"Cannot capture Markdown outside the bundle: {path}")
+                            continue
+                        if any(
                             part.startswith(".") for part in target.relative_to(boundary).parts
                         ):
                             continue
                     if entry.is_file():
                         files.append(path)
+                    elif for_snapshot:
+                        raise ValueError(f"Expected a regular Markdown file: {path}")
     return sorted(files)
 
 
-def _load_bundle_files(root, markdown_files, has_index, *, validating=False, skipped=None):
+def _load_bundle_files(root, markdown_files, has_index, *, read=read_markdown, validating=False, skipped=None):
     meta = {}
     index = root / "index.md"
     if has_index:
-        meta = parse_index_text(read_markdown(index), str(index))
+        meta = parse_index_text(read(index), str(index))
     concepts = []
     exact = effective_okf_version(meta) == "0.3"
     for p in markdown_files:
         if p.name in RESERVED:
             continue
-        data, mappings = parse_concept_fields(read_markdown(p), str(p), optional=True, exact=exact)
+        data, mappings = parse_concept_fields(read(p), str(p), optional=True, exact=exact)
         type_name = data.get("type")
         if not isinstance(type_name, str) or not type_name.strip():
             if skipped is not None:
