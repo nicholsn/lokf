@@ -13,12 +13,14 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-12
+
 ### Added
 
-- Draft support for OKF and LOKF 0.3, including portable replacement paths,
-  current verification tiers, file-relative paths, concept discovery and
-  computation-definition lookup. See the [migration plan](.github/OKF_0_3_SUPPORT_PLAN.md).
-
+- The toolkit reads OKF 0.3 and implements the draft LOKF 0.3 profile. It
+  discovers typed Markdown, preserves custom fields, follows `superseded_by`
+  on deprecated concepts and locates a computation in a declared file or a
+  fenced code block. [Migration guide](.github/OKF_0_3_SUPPORT_PLAN.md#migration)
 - The new `lokf snapshot capture` and `lokf snapshot mcp` commands retain
   revisioned bundle and registry reads. Agents can pin Markdown, RDF queries
   and vocabulary metadata to the same capture across server restarts.
@@ -32,6 +34,11 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Changed
 
+- In 0.3 bundles, paths resolve relative to the file containing them. Prefix
+  bundle-root paths with `/`. Older and unversioned bundles retain a fallback
+  to the bundle root.
+- Across all bundle versions, only verifications at or after the last
+  meaningful edit count toward a concept's trust tier.
 - A relative `sources[].id` names the node `<concept IRI>#<id>`, so two
   concepts quoting one file under one label no longer share a node and its
   excerpts (SPEC §5.4). An absolute IRI or CURIE still names a shared node.
@@ -497,7 +504,8 @@ via `lokf validate --schema`.
 [#78]: https://github.com/nicholsn/lokf/pull/78
 [#79]: https://github.com/nicholsn/lokf/pull/79
 [#80]: https://github.com/nicholsn/lokf/pull/80
-[Unreleased]: https://github.com/nicholsn/lokf/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/nicholsn/lokf/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/nicholsn/lokf/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/nicholsn/lokf/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nicholsn/lokf/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/nicholsn/lokf/compare/v0.8.0...v0.9.0

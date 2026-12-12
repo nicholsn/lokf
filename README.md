@@ -256,7 +256,7 @@ See the [CLI reference](https://lokf.nolan-nichols.com/reference/cli/) and the
 
 LOKF v0.3 is a **draft profile** and is **not affiliated with or endorsed by
 Google**. The format version tracks OKF's `<major>.<minor>` scheme; the LinkML
-schema and the `lokf` package carry their own version (currently 0.11.0) so the
+schema and the `lokf` package carry their own version (currently 0.12.0) so the
 toolkit can ship fixes without implying a format change — see
 [SPEC §12](./SPEC.md). See the [upstream OKF specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) and the [0.3 implementation plan](.github/OKF_0_3_SUPPORT_PLAN.md).
 

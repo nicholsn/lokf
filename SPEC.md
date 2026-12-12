@@ -3,7 +3,7 @@
 **Version 0.3 — Draft**
 **Status:** Proposal · Profile of [Open Knowledge Format (OKF) v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/527e81aff55992be21507e97004286789126f88c/SPEC.md)
 **Model:** The authoring vocabulary is defined in LinkML (`lokf.yaml`).
-**Implementation:** Unreleased changes to the `lokf` toolkit. See §12 for versioning.
+**Implementation:** The `lokf` toolkit supports this profile starting with 0.12.0. See §12 for versioning.
 
 LOKF is a semantic profile of the **Open Knowledge Format (OKF)**. Authors
 write each concept as Markdown with YAML frontmatter. LOKF maps declared
@@ -983,8 +983,7 @@ versions to `"0.3"` in the root index.
 When only `lokf_version: "0.3"` is present, the toolkit applies OKF 0.3
 reading rules. An explicit `okf_version` selects the upstream version.
 
-The LinkML schema and the `lokf` package carry their own version (currently 0.11.0).
-The 0.3 profile is under development for the next toolkit release.
+The LinkML schema and the `lokf` package carry their own version (currently 0.12.0).
 
 A domain vocabulary (§6.2) versions on its own track and pins the `lokf.yaml`
 it imports; adding one changes neither the bundle nor its `lokf_version`.

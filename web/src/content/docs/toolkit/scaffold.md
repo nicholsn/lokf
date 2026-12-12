@@ -13,7 +13,7 @@ search** and an **interactive graph explorer**.
 Create a site with the published toolkit. The generated exporter pins the same version.
 
 ```bash
-uvx --from 'lokf==0.11.0' lokf new my-kb --title "My Knowledge Base" --base-iri https://myorg.github.io/my-kb/
+uvx --from 'lokf==0.12.0' lokf new my-kb --title "My Knowledge Base" --base-iri https://myorg.github.io/my-kb/
 ```
 
 Creates `my-kb/`:
@@ -172,7 +172,7 @@ version automatically.
 
 ### Upgrade an existing site
 
-For a site generated with 0.10.0 or earlier, run the 0.11.0 scaffold command
+For a site generated with 0.11.0 or earlier, run the 0.12.0 scaffold command
 in a separate directory. Compare its `src/`, `scripts/export-graph.mjs`,
 `site.config.mjs`, recipe and dependency files with the existing project.
 Port the renderer and exporter together, retaining your content and local
