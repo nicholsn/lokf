@@ -18,7 +18,7 @@ import pyoxigraph as ox
 from typing_extensions import TypedDict
 
 from lokf import rdf
-from lokf.model import RESERVED, _load_bundle_files, _markdown_files
+from lokf.model import RESERVED, _load_bundle_files, bundle_markdown_files
 from lokf.registry import _sha256, has_bundle, load_tree
 from lokf.registry_mcp import DOCUMENT_MAX_BYTES, ROWS_MAX, query_registry
 from lokf.schema import domain_schema, schema_context, schema_path, vocabulary
@@ -134,10 +134,8 @@ class _SchemaProjection:
 
 def _capture_member(db, root, store_stat, project_schema, expected_base=None, *, checkout=True):
     root = root.resolve(strict=True)
-    files = _markdown_files(root)
+    files = bundle_markdown_files(root, for_snapshot=True)
     index = root / "index.md"
-    if index not in files:
-        raise ValueError(f"No index.md in {root}")
     paths = {}
 
     def text(path):
@@ -149,9 +147,9 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
     for p in files:
         if p.name in RESERVED and p != index:
             text(p)  # Reserved pages must also decode successfully.
-    bundle = _load_bundle_files(root, files, True, read=text)
-    base = bundle.base_iri
-    if not base or (expected_base is not None and base != expected_base):
+    bundle = _load_bundle_files(root, files, index in files, read=text)
+    base = bundle.projection_base
+    if ("base_iri" in bundle.meta and not bundle.base_iri) or (expected_base is not None and base != expected_base):
         raise ValueError(f"Bundle base_iri {base!r} missing or disagrees with registry {expected_base!r}")
     ox.NamedNode(base)  # a named graph needs an absolute IRI
     selected = domain_schema(None, root) if checkout else None
@@ -170,8 +168,20 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
                 "graph": _digest(nt), "vocabulary": schema.vocabulary_digest,
                 "prefixes": schema.prefixes}
     revision = _digest(_json(identity).encode())
-    iris = {c.path: bundle.iri(c) for c in bundle.concepts}
-    iris[index] = base
+    # Keep both the authored spelling and the subject used in the graph.
+    from rdflib.plugins.shared.jsonld.context import Context
+
+    identifiers = Context(context, base=base)
+    iris = {}
+    for concept in bundle.concepts:
+        iri = bundle.iri(concept)
+        aliases = {iri, identifiers.resolve(iri) or iri}
+        authored = concept.data.get("id")
+        if isinstance(authored, str) and authored:
+            aliases.add(authored)
+        iris[concept.path] = aliases
+    if index in files:
+        iris[index] = {base}
     changed = f"Bundle or schema changed during capture: {root}. Retry capture."
     for name, digest in paths.items():
         path = root / name
@@ -183,20 +193,16 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
             db.execute("INSERT OR REPLACE INTO blobs VALUES (?, ?)", (digest, raw))
         db.execute("INSERT INTO documents VALUES (?, ?, ?) ON CONFLICT(member, path) DO UPDATE SET"
                    " digest=excluded.digest WHERE digest != excluded.digest", (revision, name, digest))
-    if (files != _markdown_files(root) or (checkout and selected != domain_schema(None, root))
+    if (files != bundle_markdown_files(root, for_snapshot=True) or (checkout and selected != domain_schema(None, root))
             or not inputs.unchanged()):
         raise ValueError(changed)
     member_row = (revision, schema.metadata, schema.vocabulary, schema.encoded_prefixes, nt)
     if not db.execute("SELECT 1 FROM members WHERE revision=? AND schema_info=? AND vocabulary=?"
                       " AND prefixes=? AND graph=?", member_row).fetchone():
         db.execute("INSERT OR REPLACE INTO members VALUES (?, ?, ?, ?, ?)", member_row)
-    # An authored ID can expand to a different subject IRI in the graph.
-    from rdflib.plugins.shared.jsonld.context import Context
-
-    identifiers = Context(context, base=base)
-    for path, iri in iris.items():
+    for path, aliases in iris.items():
         name = path.relative_to(root).as_posix()
-        for subject in {iri, identifiers.resolve(iri) or iri}:
+        for subject in aliases:
             db.execute("INSERT OR IGNORE INTO document_iris VALUES (?, ?, ?)", (revision, subject, name))
     return {"base_iri": base, "revision": revision, "schema_revision": schema.revision, "profile": profile}
 

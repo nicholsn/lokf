@@ -1,6 +1,6 @@
 # Linked Open Knowledge Format (LOKF)
 
-A **semantic profile of Google's Open Knowledge Format (OKF) v0.2**. LOKF keeps OKF's
+A **semantic profile of Open Knowledge Format (OKF) v0.3**. LOKF keeps OKF's
 markdown-plus-frontmatter authoring model but binds every concept, field, and
 relationship to **schema.org, W3C DCAT, and W3C PROV-O**, so a bundle of markdown
 files is *also* valid **JSON-LD** that expands losslessly to **RDF**. The format is
@@ -20,7 +20,7 @@ OKF's ergonomics:
 1. **Shared meaning** - types and fields map to public ontology terms.
 2. **Typed relationships** - `dependsOn`, `derivedFrom`, `isPartOf`, … each pinned to an RDF predicate, instead of one untyped markdown link.
 3. **A real graph** - the same bundle is queryable with SPARQL, validatable with SHACL, and reason-able with OWL.
-4. **Queryable trust** - OKF v0.2's provenance, trust, and lifecycle frontmatter (`sources`, `usage_window`, `generated`, `verified`, `status`, `stale_after`) and the `AttestedComputation` type, each bound to PROV-O / schema.org, so "where did this come from and should I trust it" is a SPARQL query rather than YAML an agent has to interpret. See [SPEC §5.4](./SPEC.md).
+4. **Queryable trust** - OKF v0.3’s provenance, trust, and lifecycle frontmatter (`sources`, `usage_window`, `generated`, `verified`, `status`, `superseded_by`, `stale_after`) and the `AttestedComputation` type, each bound to PROV-O / schema.org, so "where did this come from and should I trust it" is a SPARQL query rather than YAML an agent has to interpret. See [SPEC §5.4](./SPEC.md).
 5. **Domain vocabularies** - a bundle's own types and keys, declared in a LinkML file that `imports: [lokf]`. The same validator checks them (`lokf validate --schema`), `--check-refs` resolves their relations, and `convert`, `query` and `serve --schema` project them under their own IRIs. The core vocabulary stays small; a domain extends it without forking it. A project's own LinkML schema is never edited to import `lokf`: `lokf adapt` writes the bundle a copy that does. See [SPEC §6.2](./SPEC.md).
 6. **Documentation modes** - an optional `genre` facet (and `Tutorial`/`Explanation` types) aligns each concept's prose to the four [Diátaxis](https://diataxis.fr/) modes, on an axis orthogonal to `type`.
 
@@ -84,29 +84,19 @@ uv sync
 just build      # == uv run lokf-build
 ```
 
-The individual generators produce raw LinkML artifacts. Use `lokf-build` to
-apply the authoring-context and SHACL adjustments and synchronize packaged copies:
+Run the project generator to build the schema, context, shapes, ontology and
+Python bindings, and to synchronize the copies shipped in the wheel.
 
 <!-- --8<-- [start:gen-commands] -->
 ```bash
-# JSON-LD context (aliased type->@type, id->@id for authoring)
-uv run gen-jsonld-context lokf.yaml > lokf.context.base.jsonld
-uv run gen-json-schema     lokf.yaml > lokf.schema.json
-uv run lokf-build  # includes SHACL adapted to the authoring RDF projection
-uv run gen-owl             lokf.yaml > lokf.owl.ttl
+uv run lokf-build
 ```
 <!-- --8<-- [end:gen-commands] -->
 
-The published `lokf.context.jsonld` is the generated context with two standard
-JSON-LD keyword aliases applied so unmodified OKF frontmatter is valid Linked Data:
-
-```python
-import json
-c = json.load(open("lokf.context.base.jsonld"))
-c["@context"]["type"] = "@type"   # OKF's required field designates the RDF class
-c["@context"]["id"]   = "@id"     # the concept IRI is the RDF subject
-json.dump(c, open("lokf.context.jsonld", "w"), indent=2)
-```
+The published context aliases `type` and `id` to the JSON-LD keywords
+`@type` and `@id`. Inside computation parameters, it maps common type names
+such as `timestamp` to LOKF classes. Bundle conversion resolves paths and
+also emits relationships found in Markdown.
 
 ## Validate a bundle
 
@@ -264,13 +254,11 @@ See the [CLI reference](https://lokf.nolan-nichols.com/reference/cli/) and the
 
 ## Status
 
-LOKF v0.2 is a **draft profile** and is **not affiliated with or endorsed by
+LOKF v0.3 is a **draft profile** and is **not affiliated with or endorsed by
 Google**. The format version tracks OKF's `<major>.<minor>` scheme; the LinkML
 schema and the `lokf` package carry their own version (currently 0.11.0) so the
 toolkit can ship fixes without implying a format change — see
-[SPEC §12](./SPEC.md). "Open Knowledge Format" / "OKF" refer to the format published by Google
-Cloud (`github.com/GoogleCloudPlatform/knowledge-catalog`); LOKF extends it under
-its open terms.
+[SPEC §12](./SPEC.md). See the [upstream OKF specification](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) and the [0.3 implementation plan](.github/OKF_0_3_SUPPORT_PLAN.md).
 
 ## AI assistance
 

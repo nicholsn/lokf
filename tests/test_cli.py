@@ -933,7 +933,7 @@ def test_export_writes_graph_and_datasets(tmp_path):
     )
     assert result.exit_code == 0
     graph = json.loads((tmp_path / "graph.json").read_text())
-    assert len(graph["nodes"]) == 8 and len(graph["edges"]) == 12
+    assert len(graph["nodes"]) == 8 and len(graph["edges"]) == 22
     assert graph["meta"]["source_base"] == "https://x/"
     datasets = json.loads((tmp_path / "datasets.jsonld").read_text())
     assert len(datasets) == 2 and all(d["@type"] == "Dataset" for d in datasets)

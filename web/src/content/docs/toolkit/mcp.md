@@ -61,7 +61,7 @@ arguments below show their defaults.
 | Tool and arguments | Result |
 | --- | --- |
 | `list_concepts(bundle)` | One row per concept with `concept_id`, `type`, `title`, `iri`, lifecycle `status` and `trust_tier`. |
-| `describe_concept(bundle, concept_id)` | IRI, type, title, Markdown body, frontmatter, trust summary and Turtle projection. |
+| `describe_concept(bundle, concept_id)` | IRI, type, title, Markdown body, frontmatter, trust summary and Turtle projection. For an Attested Computation, `computation` also gives the definition and its eligibility for runtime attestation. |
 | `sparql_query(bundle, query)` | SELECT returns `columns` and `rows`, ASK returns `boolean`, and CONSTRUCT or DESCRIBE returns `turtle`. Schema prefixes are preset. |
 | `convert(source, format="ttl")` | A concept file or bundle as RDF, with `format` and `rdf`. Formats include `ttl`, `nt`, `jsonld`, `xml`, `n3` and `trig`. |
 | `propose_relations(bundle, min_confidence=0.0, apply=false, schema=null)` | Typed relations suggested from prose links, with confidence and rationale. With `apply=true`, writes accepted proposals to frontmatter and reports `applied` for each row. |

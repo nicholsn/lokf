@@ -190,6 +190,15 @@ def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     return out
 
 
+def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, authored=None) -> list[dict]:
+    """Use the declared vocabulary and trusted context for exported concept nodes."""
+    from lokf.schema import vocabulary
+
+    classes = set(vocabulary(schema).classes)
+    nodes = with_source_nodes(docs, base, context, authored=authored)
+    return [_as_declared_type(_strip_context(doc), classes) for doc in nodes]
+
+
 def docs_to_graph(
     docs: list[dict],
     context: dict | None = None,
@@ -215,12 +224,9 @@ def docs_to_graph(
     from rdflib import BNode, Graph, URIRef
     from rdflib.namespace import RDF
 
-    from lokf.schema import vocabulary
-
     schema = projection_schema(schema)
     ctx = context if context is not None else schema_context(schema)
-    classes = set(vocabulary(schema).classes)
-    docs = [_as_declared_type(_strip_context(d), classes) for d in with_source_nodes(docs, base, ctx)]
+    docs = jsonld_nodes(docs, schema, base=base, context=ctx)
     g = Graph()
     g.parse(
         data=json.dumps({"@context": ctx, "@graph": docs}),
@@ -248,37 +254,27 @@ _NODE_CLASSES = (
 )
 
 
-#: The frontmatter keys only a bundle-root ``index.md`` declares (SPEC §4).
-#: OKF reserves ``index.md`` at any depth, so a section of a bundle may have an
-#: index page of its own; these keys tell the root from such a page.
-_BUNDLE_KEYS = ("lokf_version", "okf_version", "base_iri", "context")
-
-
-def _declares_bundle(index: pathlib.Path) -> bool:
-    """Whether *index* declares a bundle; unreadable metadata is an error.
-
-    A malformed inner root must not silently inherit an outer namespace.
-    """
-    meta = parse_index_text(index.read_text(encoding="utf-8"), str(index))
-    return any(key in meta for key in _BUNDLE_KEYS)
-
-
 def _bundle_root(path: pathlib.Path) -> pathlib.Path | None:
     """The root of the bundle enclosing *path*, or ``None`` outside any.
 
     That is the nearest ancestor whose ``index.md`` declares the bundle
-    (:data:`_BUNDLE_KEYS`), else the outermost ancestor with an ``index.md``.
+    through frontmatter, else the outermost ancestor with an ``index.md``.
     The nearest ``index.md`` alone may be a section's, and rooting there loses
     ``base_iri``. Ancestors are those of the absolute path, so a root above the
     working directory is found too.
     """
-    indexed = [
-        parent
-        for parent in pathlib.Path(os.path.abspath(path)).parents
-        if (parent / "index.md").is_file()
-    ]
-    declared = (parent for parent in indexed if _declares_bundle(parent / "index.md"))
-    return next(declared, indexed[-1] if indexed else None)
+    outer = declared = None
+    for parent in reversed(pathlib.Path(os.path.abspath(path)).parents):
+        if outer is not None and (parent.is_symlink() or parent.name.startswith(".")):
+            break
+        index = parent / "index.md"
+        if index.is_symlink() and not index.resolve().is_relative_to(parent.resolve()):
+            continue
+        if index.is_file():
+            outer = outer or parent
+            if parse_index_text(index.read_text(encoding="utf-8"), str(index)):
+                declared = parent
+    return declared or outer
 
 
 def graph_of(
@@ -294,28 +290,33 @@ def graph_of(
     ``id`` or a ``file://`` IRI derived from its path. ``schema`` is as for
     :func:`docs_to_graph`.
     """
-    from lokf.model import load_bundle
+    from lokf.model import RESERVED, Bundle, Concept, load_bundle
 
     path = pathlib.Path(source)
     if path.is_dir():
         return load_bundle(path).graph(context, schema=schema)
 
+    if path.name in RESERVED or not path.name.endswith(".md") or path.name.startswith("."):
+        raise ValueError(f"{path} is not a concept file")
     root = _bundle_root(path)
     if root is not None:
         bundle = load_bundle(root)
         concept = next(
-            (c for c in bundle.concepts if c.path.resolve() == path.resolve()),
+            (c for c in bundle.concepts if c.path.absolute() == path.absolute()),
             None,
         )
         if concept is not None:
-            doc = dict(concept.data)
-            doc.setdefault("id", bundle.iri(concept))
-            return docs_to_graph([doc], context, base=bundle.base_iri or None, schema=schema)
+            doc = bundle.projected_doc(concept)
+            return docs_to_graph([doc], context, base=bundle.projection_base, schema=schema)
+
+        raise ValueError(f"{path} is not a concept file in {root}")
 
     # Standalone concept file: honor an explicit id, else mint a file:// IRI.
     doc = parse_concept(str(path))
     doc.setdefault("id", path.resolve().as_uri())
-    return docs_to_graph([doc], context, schema=schema)
+    standalone = Concept(path, doc, path.stem)
+    bundle = Bundle(path.parent, {"base_iri": path.parent.resolve().as_uri() + "/"}, [standalone])
+    return docs_to_graph([bundle.projected_doc(standalone)], context, base=bundle.projection_base, schema=schema)
 
 
 def relabel_bnodes(g):

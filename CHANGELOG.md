@@ -15,6 +15,10 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Added
 
+- Draft support for OKF and LOKF 0.3, including portable replacement paths,
+  current verification tiers, file-relative paths, concept discovery and
+  computation-definition lookup. See the [migration plan](.github/OKF_0_3_SUPPORT_PLAN.md).
+
 - The new `lokf snapshot capture` and `lokf snapshot mcp` commands retain
   revisioned bundle and registry reads. Agents can pin Markdown, RDF queries
   and vocabulary metadata to the same capture across server restarts.

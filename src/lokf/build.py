@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import sys
 
-from lokf.model import load_bundle
+from lokf.model import Bundle, load_bundle
 from lokf.rdf import relabel_bnodes as _relabel_bnodes
 from lokf.schema import authoring_context
 
@@ -252,7 +252,7 @@ def generate(root: pathlib.Path) -> None:
     print(outputs)
 
 
-def assemble(root: pathlib.Path) -> dict:
+def assemble(root: pathlib.Path) -> Bundle:
     """Assemble all concept files (+ root index.md metadata) into one bundle."""
     b = load_bundle(root / "examples" / "acme-knowledge")
     bundle = dict(b.meta)
@@ -261,7 +261,7 @@ def assemble(root: pathlib.Path) -> dict:
     json.dump(bundle, open(root / "examples" / "acme-knowledge.bundle.json", "w"), indent=2)
     print(f"== assembled bundle: {len(concepts)} concepts "
           f"({', '.join(c['type'] for c in concepts)}) ==")
-    return bundle
+    return b
 
 
 def validate(root: pathlib.Path) -> None:
@@ -271,33 +271,20 @@ def validate(root: pathlib.Path) -> None:
          str(root / "examples" / "acme-knowledge.bundle.json")])
 
 
-def to_rdf(root: pathlib.Path, bundle: dict) -> None:
-    """Project the bundle (and its Metric concept) to N-Triples in ``examples/``."""
-    from rdflib import Graph
+def to_rdf(root: pathlib.Path, bundle: Bundle) -> None:
+    """Export the reference graphs with the same path resolution used by the CLI."""
+    from lokf.rdf import docs_to_graph
+
     ex = root / "examples"
-    ctx = json.load(open(root / "lokf.context.jsonld"))["@context"]
-
-    # Same single-parse projection as lokf.model.Bundle.graph(): the
-    # assembled concepts already carry injected ids, so one @graph document
-    # (context compiled once) covers the whole bundle.
-    from lokf.rdf import with_source_nodes
-
-    base = bundle.get("base_iri") or None
-    concepts = with_source_nodes(bundle["concepts"], base, ctx)
-    whole = Graph()
-    whole.parse(
-        data=json.dumps({"@context": ctx, "@graph": concepts}),
-        format="json-ld",
-        publicID=base,
-    )
+    ctx = json.loads((root / "lokf.context.jsonld").read_text())["@context"]
+    whole = bundle.graph(ctx)
     whole.serialize(destination=str(ex / "acme-knowledge.nt"), format="nt")
     _canonicalize_rdf(ex / "acme-knowledge.nt", "nt")
 
-    metric = next(c for c in concepts if c["type"] == "Metric")
-    mdoc = {k: v for k, v in metric.items() if k != "body"}
-    mdoc["@context"] = ctx
-    mg = Graph()
-    mg.parse(data=json.dumps(mdoc), format="json-ld", publicID=base)
+    metric = next(concept for concept in bundle.concepts if concept.type == "Metric")
+    mdoc = bundle.projected_doc(metric)
+    del mdoc["body"]  # The documentation embeds this smaller example.
+    mg = docs_to_graph([mdoc], ctx, base=bundle.base_iri)
     mg.serialize(destination=str(ex / "weekly-active-users.nt"), format="nt")
     _canonicalize_rdf(ex / "weekly-active-users.nt", "nt")
     print(f"== RDF projection: {len(whole)} triples (bundle), "

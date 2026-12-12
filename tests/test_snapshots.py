@@ -331,3 +331,22 @@ def test_reader_reports_inconsistent_retained_digests(tmp_path):
     assert reader.read_document("index.md")["path"] == "index.md"
     assert reader.get_vocabulary() == expected_vocab
     assert reader.federated_sparql(QUERY)["rows"] == [{"g": A, "title": "data"}]
+
+
+def test_indexless_okf_snapshot_uses_bundle_directory_and_skips_hidden_documents(tmp_path):
+    root = tmp_path / "bundle"
+    root.mkdir()
+    (root / "visible.md").write_text("---\ntype: Custom Type\n---\n")
+    (root / "README.md").write_text("# Project notes\n")
+    (root / ".private.md").write_text("---\ntype: Note\n---\n")
+    (root / "alias.md").symlink_to(".private.md")
+    store = tmp_path / "store.sqlite"
+    receipt = capture_snapshot(root, store)
+    base = root.resolve().as_uri() + "/"
+    assert receipt["members"][0]["base_iri"] == base
+    reader = SnapshotReader(store)
+    assert reader.read_document(iri=base + "visible")["path"] == "visible.md"
+    assert reader.read_document(path="README.md")["path"] == "README.md"
+    for name in (".private.md", "alias.md", "index.md"):
+        with pytest.raises(ValueError, match="Document unavailable"):
+            reader.read_document(path=name)

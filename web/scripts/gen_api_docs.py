@@ -23,6 +23,7 @@ MODULES = [
     "lokf.schema",
     "lokf.adapt",
     "lokf.parse",
+    "lokf.computation",
     "lokf.rdf",
     "lokf.shacl",
     "lokf.validation",

@@ -84,17 +84,13 @@ trust tier; those signals do not prove a concept's claims.
 
 1. Point the repo at the URL you will publish at. `lokf new --base-iri
    https://you.example/my-kb/` does this for you, so if you scaffolded without
-   the flag the simplest fix is to re-scaffold with it. Set by hand, it lives in
-   four files:
+   the flag you can set the URL in these three files.
 
    - `knowledge/index.md` — `base_iri`
    - `astro.config.mjs` — `site`, `base`, and the `base` passed to `remarkLokfLinks`
-   - `src/lib/lokf.ts` — `BASE_IRI`
    - `knowledge/metrics/weekly-active-users.md` — the `measures:` cross-reference
 
-   Missing one is silent: a concept carrying an absolute `id` never reaches the
-   `BASE_IRI` fallback, so the graph looks right until a concept without one —
-   or a bundle-relative reference — mints an IRI that does not match the rest.
+   The site uses the concept IRIs from the toolkit export.
 2. Push to GitHub; in **Settings → Pages**, set the source to **GitHub Actions**.
 3. The `pages` workflow builds the site and publishes it on every push to `main`.
 

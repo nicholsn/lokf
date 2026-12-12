@@ -213,8 +213,8 @@ def validate(
     ),
     root: Optional[Path] = typer.Option(
         None, "--root", exists=True, file_okay=False,
-        help="Resource root for --check-resources and --check-excerpts (default: nearest "
-        "enclosing Git root, else bundle parent).",
+        help="Legacy resource root for --check-resources and --check-excerpts. "
+        "OKF 0.3 uses the bundle boundary.",
     ),
     check_ids: bool = typer.Option(
         False, "--check-ids",
@@ -229,7 +229,11 @@ def validate(
         "excerpts. A warning that a check left something unchecked stays a warning.",
     ),
 ) -> None:
-    """Assemble a bundle and validate it against the LOKF schema.
+    """Validate a local OKF or LOKF bundle.
+
+    A root index declaring only OKF 0.3 selects open validation. Unknown types
+    and extension keys are accepted at every level. A declared LOKF version
+    or selected domain schema enables the LOKF producer checks.
 
     Works on any bundle directory. The schema is resolved from ``--schema`` if
     passed, otherwise from the ``[tool.lokf] schema`` the nearest
@@ -265,7 +269,7 @@ def validate(
     ``--strict`` turns these content warnings into errors. A warning that a
     check left something unchecked stays a warning.
 
-    Needs LinkML, which the core install leaves out: ``pip install
+    LOKF schema checks need LinkML, available with ``pip install
     'lokf[build]'`` (or ``uvx --from 'lokf[build]' lokf validate ...``).
     """
     from lokf.validation import validate_bundle
@@ -277,9 +281,10 @@ def validate(
         raise typer.Exit(report.exit_code)
     schema = report.selected_schema
     excerpts = report.excerpts
+    target = "OKF 0.3" if report.open_okf else "KnowledgeBundle"
     ok = (
         f"OK — {report.concept_count} concepts in {bundle_dir} validate "
-        f"against KnowledgeBundle{f' ({_shown(schema)})' if schema else ''}."
+        f"against {target}{f' ({_shown(schema)})' if schema else ''}."
     )
     if check_refs:
         ok += " All in-namespace relation targets resolve."
@@ -851,16 +856,10 @@ def export(
         json.dumps(dataset_search_jsonld(bundle, vocab), indent=2), encoding="utf-8"
     )
     (out_dir / "graph.nt").write_text(rdf.serialize(bundle_dir, "nt", schema=schema), encoding="utf-8")
-    # The context carries the bundle's base_iri as @base and each local
-    # `sources[].id` is written absolute, so a JSON-LD consumer reads the
-    # triples of graph.nt from this file alone. The authored id stays beside
-    # it under a key the context maps to null: no triple, and read_document
-    # gives it back.
-    local = {rdf.FOOTNOTE_KEY: None}
-    if bundle.base_iri:
-        local = {"@base": bundle.base_iri, **local}
-    ctx = [schema_context(schema), local]
-    docs = rdf.with_source_nodes(bundle.docs(), bundle.base_iri or None, ctx, authored=rdf.FOOTNOTE_KEY)
+    # Preserve footnote labels for Markdown readers without adding RDF triples.
+    ctx = [schema_context(schema), {"@base": bundle.projection_base, rdf.FOOTNOTE_KEY: None}]
+    docs = rdf.jsonld_nodes((bundle.projected_doc(c) for c in bundle.concepts), schema,
+                           base=bundle.projection_base, context=ctx, authored=rdf.FOOTNOTE_KEY)
     (out_dir / "concepts.jsonld").write_text(
         json.dumps({"@context": ctx, "@graph": docs}, indent=2),
         encoding="utf-8",

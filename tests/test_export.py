@@ -98,16 +98,17 @@ def test_cytoscape_known_edges_present():
     assert all(e["data"]["reified"] is False for e in cyto["edges"])
 
 
-def test_cytoscape_excludes_body_only_hyperlink():
-    """A body markdown link with no typed relation produces no edge."""
+def test_cytoscape_includes_body_only_hyperlink():
+    """A body-only Markdown link asserts the untyped directed relation."""
     bundle = _bundle()
     cyto = to_cytoscape(bundle)
     base = bundle.base_iri
     active_user = base + "glossary/active-user"
     wau = base + "metrics/weekly-active-users"
     # active-user's body links to WAU, but it declares no typed relation to it.
-    assert not any(
+    assert any(
         e["data"]["source"] == active_user and e["data"]["target"] == wau
+        and e["data"]["predicate"] == "dcterms:relation"
         for e in cyto["edges"]
     )
 

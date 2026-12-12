@@ -1,12 +1,12 @@
 -- # Class: KnowledgeBundle Description: A self-contained, hierarchical collection of concept documents — the unit of distribution (a git repo, tarball, or subdirectory). Maps to a DCAT Catalog. When a whole bundle is serialized as a single JSON-LD document, this class is the tree root; individual concept files validate against Concept (or a subclass).
 --     * Slot: id
---     * Slot: lokf_version Description: The LOKF version the bundle targets (e.g. "0.2").
---     * Slot: okf_version Description: The OKF version the bundle remains compatible with (e.g. "0.2").
+--     * Slot: lokf_version Description: The LOKF profile version targeted by the bundle.
+--     * Slot: okf_version Description: The OKF version targeted by the bundle.
 --     * Slot: base_iri Description: The base IRI against which Concept IDs are resolved to produce each concept's stable `id`. An identifier namespace, not a hyperlink. Absolute http(s), ending in `/` or `#` so ids mint by plain concatenation and prefix routing respects segment boundaries (`…/team/` never captures `…/team-archive/`).
 --     * Slot: context Description: The URL of the JSON-LD @context to attach to this bundle's concepts to interpret their frontmatter as Linked Data.
 --     * Slot: title Description: Human-readable display name.
 --     * Slot: description Description: A single-sentence summary of the concept.
---     * Slot: license Description: The license under which the concept or bundle is offered.
+--     * Slot: license Description: SPDX expression or bundle license path. LOKF also accepts a license IRI.
 --     * Slot: publisher_id Description: The agent responsible for making the bundle available.
 -- # Abstract Class: Concept Description: A single unit of knowledge within a bundle, represented as one markdown document. The abstract base of every LOKF type. Its own IRI (`id`) is the RDF subject; the markdown body and typed relations become triples about that subject.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -19,6 +19,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -28,7 +29,7 @@
 --     * Slot: KnowledgeBundle_id Description: Autocreated FK slot
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Dataset Description: A collection of data, published or curated for access and reuse.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -41,6 +42,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -49,7 +51,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Table Description: A structured, tabular dataset (e.g. a warehouse table or view) whose columns are described by Field objects under `fields`.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -62,6 +64,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -70,7 +73,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Metric Description: A precisely defined, measurable quantity — the canonical definition of a business or operational metric.
 --     * Slot: unit Description: The unit of measurement (e.g. USD, seconds, count).
@@ -85,6 +88,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -93,7 +97,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Service Description: A callable service or API endpoint.
 --     * Slot: endpoint Description: The base URL or invocation endpoint of a service.
@@ -109,6 +113,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -117,7 +122,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Playbook Description: A procedure or runbook — an ordered set of steps to accomplish a task or respond to an event. Serves the Diátaxis how-to (goal-oriented) mode.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -130,6 +135,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -138,7 +144,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Tutorial Description: A learning-oriented lesson: a guided, end-to-end practical activity through which a reader acquires a skill by doing. The Diátaxis tutorial mode as a first-class concept type; typically links to the reference and explanation it draws on with `references`.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -151,6 +157,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -159,7 +166,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Explanation Description: An understanding-oriented, discursive treatment of a topic that permits reflection. The Diátaxis explanation mode as a first-class concept type; typically links to its subject matter with `about`.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -172,6 +179,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -180,7 +188,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Policy Description: A governance, compliance, or operational policy document.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -193,6 +201,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -201,7 +210,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: GlossaryTerm Description: A defined term in a controlled vocabulary or glossary. Maps to schema:DefinedTerm and skos:Concept.
 --     * Slot: definition Description: The formal definition of a term.
@@ -216,6 +225,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -224,7 +234,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Reference Description: A concept that mirrors an external source (a page, paper, or document) as a first-class citizen of the bundle so it can be cited and linked.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -237,6 +247,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -245,7 +256,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Document Description: A general knowledge document that does not fit a more specific type.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -258,6 +269,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -266,7 +278,7 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Role Description: A role an agent holds within an organization over a period of time — a job, appointment, or position. Reifies the agent–organization link so it can carry a title (roleName) and a start/end interval, following the schema.org Role and W3C ORG Membership patterns.
 --     * Slot: roleName Description: The name/title of the role held (e.g. a job title).
@@ -282,6 +294,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -290,9 +303,9 @@
 --     * Slot: educationalLevel Description: The level of education the concept is written for, in words or as the IRI of a level in a published framework, such as a level of ISCED 2011.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
--- # Class: AttestedComputation Description: A sanctioned, immutable recipe for computing a value (OKF v0.2 §10), carried as its own concept type. The frontmatter is the contract: the agent may only bind the declared `parameters`, the `executor` runs the bound computation and returns a receipt, and the `attester` deterministically compares what actually ran against this recipe. The computation text lives in the body's `# Computation` fenced block or in the file named by `computation`. Semantically a prov:Plan with an attestation contract layered on.
+-- # Class: AttestedComputation Description: A sanctioned, immutable recipe for computing a value (OKF v0.3 §10), carried as its own concept type. The frontmatter is the contract: the agent may only bind the declared `parameters`, the `executor` runs the bound computation and returns a receipt, and the `attester` deterministically compares what actually ran against this recipe. The computation text lives in the body's `# Computation` fenced block or in the file named by `computation`. Semantically a prov:Plan with an attestation contract layered on.
 --     * Slot: runtime Description: REQUIRED on an Attested Computation. How to run the computation (bigquery | postgres | dbt | python | Looker | ...); defines what `parameters` mean and how the executor and attester interpret the contract.
 --     * Slot: computation Description: Optional path to a file holding the computation; absent means the body's `# Computation` fenced block IS the computation. Minted in lokf: schema:contentUrl is the nearest real property but is scoped to MediaObject bytes.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -305,6 +318,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -315,7 +329,7 @@
 --     * Slot: attester_id Description: The deterministic, non-LLM verdict check over a receipt.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Abstract Class: Agent Description: A person or organization responsible for a concept.
 --     * Slot: type Description: The concept's type - OKF's single required field. SHOULD name a LOKF class (e.g. Metric, Dataset, Table, Playbook, GlossaryTerm).
@@ -349,6 +363,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -359,7 +374,7 @@
 --     * Slot: email Description: Contact email address.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Organization Description: An organization, team, or group. Usable both as an inline Agent value (publisher) and as a standalone Concept document with a body and typed relations.
 --     * Slot: id Description: The concept's stable IRI. By convention it is the bundle base IRI joined with the Concept ID (the file path within the bundle, minus the `.md` suffix). Becomes the JSON-LD @id / RDF subject.
@@ -372,6 +387,7 @@
 --     * Slot: version Description: A version string for the concept's content.
 --     * Slot: license Description: The license under which the concept or bundle is offered.
 --     * Slot: body Description: The markdown body of the concept document (everything after the frontmatter). Mapped to schema:text; carried as a field only in the JSON-LD / JSON serialization, not duplicated in the frontmatter.
+--     * Slot: superseded_by Description: OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.
 --     * Slot: genre Description: The Diátaxis documentation mode of the concept's markdown body (tutorial, how-to, reference, or explanation). An optional facet orthogonal to `type`: `type` says what the concept is *about*, `genre` says how its prose *serves the reader*.
 --     * Slot: status Description: Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control.
 --     * Slot: stale_after Description: The absolute instant on or after which the concept is stale (OKF §5.5: stale when now >= stale_after), an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
@@ -382,7 +398,7 @@
 --     * Slot: email Description: Contact email address.
 --     * Slot: usage_window_id Description: The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override).
 --     * Slot: generated_id Description: How and when the current content was produced: `by` (REQUIRED actor) and `at` (ISO 8601 datetime). Supersedes the v0.1 `timestamp` field; consumers MAY fall back to `timestamp` when `generated` is absent.
---     * Slot: revised_id Description: The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before.
+--     * Slot: revised_id Description: The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes.
 --     * Slot: audience_id Description: The readers this concept is written for, such as readers aged 13 to 18, as an inlined Audience. Absent means the bundle's own readers.
 -- # Class: Field Description: A single column / property within a Table or Dataset schema. Maps to schema:PropertyValue.
 --     * Slot: id
@@ -450,11 +466,11 @@
 --     * Slot: AttestedComputation_id Description: Autocreated FK slot
 --     * Slot: Person_id Description: Autocreated FK slot
 --     * Slot: Organization_id Description: Autocreated FK slot
--- # Class: Source Description: A material a concept derives from (OKF v0.2 §5.1) — a pointer (`resource`) plus objective per-source credibility signals (`author`, `usage_count`, `last_modified`) from which consumers infer trust; OKF stores signals, never a score. Markdown footnotes whose label equals `id` attribute individual claims to this entry. Supersedes Citation.
+-- # Class: Source Description: A material a concept derives from (OKF v0.3 §5.1) — a pointer (`resource`) plus objective per-source credibility signals (`author`, `usage_count`, `last_modified`) from which consumers infer trust; OKF stores signals, never a score. Markdown footnotes whose label equals `id` attribute individual claims to this entry. Supersedes Citation.
 --     * Slot: uid
 --     * Slot: resource Description: REQUIRED. An absolute URL, a bundle-relative path, or a population/scope descriptor string (e.g. "all queries in BigQuery project X"). Range is widened to string to admit scope descriptors; non-URI values are lossy on the RDF projection (they serialize as xsd:anyURI-typed literals).
 --     * Slot: title Description: Human-readable display name.
---     * Slot: author Description: Who or what produced the source, as an actor string (e.g. `team:analytics`, `human:jsmith@acme`, `ga4-docs/v2`) — an authority signal carried as a plain literal, not an inlined Agent object. Deliberately looser than `by`: source authorship is commonly a team or an org, so any `<prefix>:<id>` is admitted, where `by` stays confined to the §7 provenance actors the trust tiers read.
+--     * Slot: author Description: Who or what produced the source, as an actor string (e.g. `team:analytics`, `human:jsmith@acme`, `ga4-docs/v2`) — an authority signal carried as a plain literal, not an inlined Agent object. Event actors and source authors use the same OKF §7 convention.
 --     * Slot: usage_count Description: How often the source's resource was exercised (views, executions, reads) over the governing usage_window. An adoption/liveness signal read as order-of-magnitude and trend, not a score.
 --     * Slot: last_modified Description: When the SOURCE itself last changed, an ISO 8601 datetime (a bare YYYY-MM-DD is read as that day at 00:00:00Z). A recency signal about the source, distinct from `generated.at`, which records when this concept's content was produced. Same predicate as the deprecated `timestamp`, on a different subject node (source vs concept).
 --     * Slot: excerpt Description: A verbatim copy of the passage in `resource` that the concept relies on, taken as retrieved. Lets a claim be re-checked against its source without re-reading the whole of it.
@@ -502,23 +518,23 @@
 --     * Slot: audienceType Description: The kind of reader, in words, such as `students` or `dyslexic readers`.
 --     * Slot: suggestedMinAge Description: The youngest age, in years, the concept is written for.
 --     * Slot: suggestedMaxAge Description: The oldest age, in years, the concept is written for.
--- # Class: UsageWindow Description: The `{ from, to }` date range framing every `usage_count` signal (OKF v0.2 §5.1). Written once as a sibling of `sources`; a single Source entry MAY carry its own override.
+-- # Class: UsageWindow Description: The `{ from, to }` date range framing every `usage_count` signal (OKF v0.3 §5.1). Written once as a sibling of `sources`; a single Source entry MAY carry its own override.
 --     * Slot: id
 --     * Slot: from Description: Start (inclusive) of a usage window, an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
 --     * Slot: to Description: End (inclusive) of a usage window, an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.
--- # Class: Generation Description: How and when the current content was produced (OKF v0.2 `generated`, §5.2). Modeled as the PROV activity that generated the concept, so "who wrote this, when" is a one-hop join from the concept via prov:wasGeneratedBy, with both slots keeping PROV's activity-side semantics (prov:wasAssociatedWith, prov:endedAtTime) — domain/range correct with no reasoner or subproperty entailment required.
+-- # Class: Generation Description: How and when the current content was produced (OKF v0.3 `generated`, §5.2). Modeled as the PROV activity that generated the concept, so "who wrote this, when" is a one-hop join from the concept via prov:wasGeneratedBy, with both slots keeping PROV's activity-side semantics (prov:wasAssociatedWith, prov:endedAtTime) — domain/range correct with no reasoner or subproperty entailment required.
 --     * Slot: id
---     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
+--     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>` or `<scheme>:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
 --     * Slot: at Description: ISO 8601 datetime at which the event completed.
 --     * Slot: revision Description: The state of the resource this event refers to: a commit id, an ETag or version label, or a content digest of the resource as retrieved (`<algorithm>:<hex>`). Absent means unrecorded, never unchanged.
--- # Class: Revision Description: The latest in-place edit of the content, for a producer that keeps `generated` as the production event: who changed it last, and when. One mapping, never a list; a later edit overwrites it. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.
+-- # Class: Revision Description: The latest in-place edit of the content, identifying who changed it and when. One mapping, never a list; a later edit overwrites it. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.
 --     * Slot: id
---     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
+--     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>` or `<scheme>:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
 --     * Slot: at Description: ISO 8601 datetime at which the event completed.
 --     * Slot: revision Description: The state of the resource this event refers to: a commit id, an ETag or version label, or a content digest of the resource as retrieved (`<algorithm>:<hex>`). Absent means unrecorded, never unchanged.
--- # Class: Verification Description: One verification event (OKF v0.2 `verified`, §5.2): an actor confirmed the content against its sources or resource at a time. Independent checks accumulate as separate events; trust tiers (unverified / machine-confirmed / human-reviewed) are derived from the actors, never stored. PROV has no Verification class, so the class IRI is honestly lokf-minted; the generated ontology declares it a subclass of prov:Activity.
+-- # Class: Verification Description: One verification event (OKF v0.3 `verified`, §5.2): an actor confirmed the content against its sources or resource at a time. Independent checks accumulate as separate events. Trust tiers (unverified / machine-confirmed / human-reviewed) are derived from current events, never stored. PROV has no Verification class, so the class IRI is honestly lokf-minted; the generated ontology declares it a subclass of prov:Activity.
 --     * Slot: id
---     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
+--     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>` or `<scheme>:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
 --     * Slot: at Description: ISO 8601 datetime at which the event completed.
 --     * Slot: revision Description: The state of the resource this event refers to: a commit id, an ETag or version label, or a content digest of the resource as retrieved (`<algorithm>:<hex>`). Absent means unrecorded, never unchanged.
 --     * Slot: Concept_id Description: Autocreated FK slot
@@ -539,7 +555,7 @@
 --     * Slot: Organization_id Description: Autocreated FK slot
 -- # Class: Refutation Description: One refutation event: an actor found the content wrong against its sources or resource, at a time, for a reason. The negative counterpart of a Verification, so a person's no is recorded where their yes is. It is active while it is not older than the last meaningful change (`generated.at` or `revised.at`); an edit after it leaves it on record as history. It never changes the trust tier, which OKF derives from `verified` alone. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.
 --     * Slot: id
---     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
+--     * Slot: by Description: The actor that performed the event, as a plain OKF §7 actor string (`<producer>/<version>` or `<scheme>:<id>`) — a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.
 --     * Slot: at Description: ISO 8601 datetime at which the event completed.
 --     * Slot: reason Description: REQUIRED. What was found wrong, in a sentence a reviewer can check.
 --     * Slot: revision Description: The state of the resource this event refers to: a commit id, an ETag or version label, or a content digest of the resource as retrieved (`<algorithm>:<hex>`). Absent means unrecorded, never unchanged.
@@ -559,16 +575,16 @@
 --     * Slot: AttestedComputation_id Description: Autocreated FK slot
 --     * Slot: Person_id Description: Autocreated FK slot
 --     * Slot: Organization_id Description: Autocreated FK slot
--- # Class: Parameter Description: A typed, named hole in an Attested Computation that the agent may fill (OKF v0.2 §10.2). Binding semantics (SQL bind variable, dbt var, Python argument) follow the concept's `runtime`. The `type` key deliberately shares the global JSON-LD @type alias — see the attribute comment for the exact triple that results.
+-- # Class: Parameter Description: A typed, named hole in an Attested Computation that the agent may fill (OKF v0.3 §10.2). Binding semantics (SQL bind variable, dbt var, Python argument) follow the concept's `runtime`. The `type` key deliberately shares the global JSON-LD @type alias — see the attribute comment for the exact triple that results.
 --     * Slot: id
 --     * Slot: name Description: The parameter's name, as the runtime addresses it.
---     * Slot: required Description: Whether a value for the parameter must be supplied.
---     * Slot: type Description: The parameter's datatype, written with the authoring key `type` verbatim and drawn from ParameterType.
+--     * Slot: required Description: Whether a value for the parameter must be supplied. Defaults to false.
+--     * Slot: type Description: The parameter's datatype, written with the authoring key `type` verbatim. ParameterType names common RDF mappings. Runtimes may define additional names.
 --     * Slot: AttestedComputation_id Description: Autocreated FK slot
--- # Class: Executor Description: How an Attested Computation is run (OKF v0.2 §10.2): `resource` names run instructions or code a runner follows; `receipt` declares the field names a run must return — the evidence surface the attester inspects. No established vocabulary has an execution-interface class, so the IRI is honestly lokf-minted; schema:EntryPoint (an invocation specification) is the nearest real term.
+-- # Class: Executor Description: How an Attested Computation is run (OKF v0.3 §10.2): `resource` names run instructions or code a runner follows; `receipt` declares the field names a run must return — the evidence surface the attester inspects. No established vocabulary has an execution-interface class, so the IRI is honestly lokf-minted; schema:EntryPoint (an invocation specification) is the nearest real term.
 --     * Slot: id
 --     * Slot: resource Description: Path or URL to the run instructions or code.
--- # Class: Attester Description: The deterministic, non-LLM check for an Attested Computation (OKF v0.2 §10.2): `resource` names code that takes a run's receipt and returns a verdict, run consumer-side. Honestly lokf-minted.
+-- # Class: Attester Description: The deterministic, non-LLM check for an Attested Computation (OKF v0.3 §10.2): `resource` names code that takes a run's receipt and returns a verdict, run consumer-side. Honestly lokf-minted.
 --     * Slot: id
 --     * Slot: resource Description: Path or URL to the deterministic verdict code.
 -- # Class: Concept_tags
@@ -1185,6 +1201,7 @@ CREATE TABLE "Concept" (
 	version TEXT,
 	license TEXT,
 	body TEXT,
+	superseded_by TEXT,
 	genre VARCHAR(11),
 	status VARCHAR(10),
 	stale_after DATETIME,
@@ -1197,7 +1214,414 @@ CREATE TABLE "Concept" (
 	revised_id INTEGER,
 	audience_id INTEGER,
 	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
 	FOREIGN KEY("KnowledgeBundle_id") REFERENCES "KnowledgeBundle" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Dataset" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Table" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Metric" (
+	unit TEXT,
+	formula TEXT,
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Service" (
+	endpoint TEXT,
+	http_method VARCHAR(7),
+	documentation TEXT,
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Playbook" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Tutorial" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Explanation" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Policy" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "GlossaryTerm" (
+	definition TEXT,
+	abbreviation TEXT,
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Reference" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Document" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Role" (
+	"roleName" TEXT,
+	"startDate" TEXT,
+	"endDate" TEXT,
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "AttestedComputation" (
+	runtime TEXT NOT NULL,
+	computation TEXT,
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	executor_id INTEGER,
+	attester_id INTEGER,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(executor_id) REFERENCES "Executor" (id),
+	FOREIGN KEY(attester_id) REFERENCES "Attester" (id),
 	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
 	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
 	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
@@ -1242,6 +1666,70 @@ CREATE TABLE "Agent" (
 	FOREIGN KEY("AttestedComputation_id") REFERENCES "AttestedComputation" (id),
 	FOREIGN KEY("Person_id") REFERENCES "Person" (id),
 	FOREIGN KEY("Organization_id") REFERENCES "Organization" (id)
+);
+
+CREATE TABLE "Person" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	name TEXT,
+	email TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
+);
+
+CREATE TABLE "Organization" (
+	id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	title TEXT,
+	description TEXT,
+	resource TEXT,
+	timestamp DATETIME,
+	created DATETIME,
+	version TEXT,
+	license TEXT,
+	body TEXT,
+	superseded_by TEXT,
+	genre VARCHAR(11),
+	status VARCHAR(10),
+	stale_after DATETIME,
+	"additionalType" TEXT,
+	"typicalAgeRange" TEXT,
+	"educationalLevel" TEXT,
+	name TEXT,
+	email TEXT,
+	usage_window_id INTEGER,
+	generated_id INTEGER,
+	revised_id INTEGER,
+	audience_id INTEGER,
+	PRIMARY KEY (id),
+	FOREIGN KEY(superseded_by) REFERENCES "Concept" (id),
+	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
+	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
+	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
+	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
 );
 
 CREATE TABLE "Checksum" (
@@ -1292,548 +1780,6 @@ CREATE TABLE "Attester" (
 	id INTEGER NOT NULL,
 	resource TEXT NOT NULL,
 	PRIMARY KEY (id)
-);
-
-CREATE TABLE "Dataset" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Table" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Metric" (
-	unit TEXT,
-	formula TEXT,
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Service" (
-	endpoint TEXT,
-	http_method VARCHAR(7),
-	documentation TEXT,
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Playbook" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Tutorial" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Explanation" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Policy" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "GlossaryTerm" (
-	definition TEXT,
-	abbreviation TEXT,
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Reference" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Document" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Role" (
-	"roleName" TEXT,
-	"startDate" TEXT,
-	"endDate" TEXT,
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "AttestedComputation" (
-	runtime TEXT NOT NULL,
-	computation TEXT,
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	executor_id INTEGER,
-	attester_id INTEGER,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(executor_id) REFERENCES "Executor" (id),
-	FOREIGN KEY(attester_id) REFERENCES "Attester" (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Person" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	name TEXT,
-	email TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Organization" (
-	id TEXT NOT NULL,
-	type TEXT NOT NULL,
-	title TEXT,
-	description TEXT,
-	resource TEXT,
-	timestamp DATETIME,
-	created DATETIME,
-	version TEXT,
-	license TEXT,
-	body TEXT,
-	genre VARCHAR(11),
-	status VARCHAR(10),
-	stale_after DATETIME,
-	"additionalType" TEXT,
-	"typicalAgeRange" TEXT,
-	"educationalLevel" TEXT,
-	name TEXT,
-	email TEXT,
-	usage_window_id INTEGER,
-	generated_id INTEGER,
-	revised_id INTEGER,
-	audience_id INTEGER,
-	PRIMARY KEY (id),
-	FOREIGN KEY(usage_window_id) REFERENCES "UsageWindow" (id),
-	FOREIGN KEY(generated_id) REFERENCES "Generation" (id),
-	FOREIGN KEY(revised_id) REFERENCES "Revision" (id),
-	FOREIGN KEY(audience_id) REFERENCES "Audience" (id)
-);
-
-CREATE TABLE "Concept_tags" (
-	"Concept_id" TEXT,
-	tags TEXT,
-	PRIMARY KEY ("Concept_id", tags),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_isPartOf" (
-	"Concept_id" TEXT,
-	"isPartOf_id" TEXT,
-	PRIMARY KEY ("Concept_id", "isPartOf_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("isPartOf_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_hasPart" (
-	"Concept_id" TEXT,
-	"hasPart_id" TEXT,
-	PRIMARY KEY ("Concept_id", "hasPart_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("hasPart_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_references" (
-	"Concept_id" TEXT,
-	references_id TEXT,
-	PRIMARY KEY ("Concept_id", references_id),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY(references_id) REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_dependsOn" (
-	"Concept_id" TEXT,
-	"dependsOn_id" TEXT,
-	PRIMARY KEY ("Concept_id", "dependsOn_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("dependsOn_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_derivedFrom" (
-	"Concept_id" TEXT,
-	"derivedFrom_id" TEXT,
-	PRIMARY KEY ("Concept_id", "derivedFrom_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("derivedFrom_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_isReplacedBy" (
-	"Concept_id" TEXT,
-	"isReplacedBy_id" TEXT,
-	PRIMARY KEY ("Concept_id", "isReplacedBy_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("isReplacedBy_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_about" (
-	"Concept_id" TEXT,
-	about_id TEXT,
-	PRIMARY KEY ("Concept_id", about_id),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY(about_id) REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_sameAs" (
-	"Concept_id" TEXT,
-	"sameAs_id" TEXT,
-	PRIMARY KEY ("Concept_id", "sameAs_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("sameAs_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_relatedTo" (
-	"Concept_id" TEXT,
-	"relatedTo_id" TEXT,
-	PRIMARY KEY ("Concept_id", "relatedTo_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("relatedTo_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_definedBy" (
-	"Concept_id" TEXT,
-	"definedBy_id" TEXT,
-	PRIMARY KEY ("Concept_id", "definedBy_id"),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY("definedBy_id") REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Concept_source" (
-	"Concept_id" TEXT,
-	source_id TEXT,
-	PRIMARY KEY ("Concept_id", source_id),
-	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
-	FOREIGN KEY(source_id) REFERENCES "Concept" (id)
-);
-
-CREATE TABLE "Executor_receipt" (
-	"Executor_id" INTEGER,
-	receipt TEXT,
-	PRIMARY KEY ("Executor_id", receipt),
-	FOREIGN KEY("Executor_id") REFERENCES "Executor" (id)
 );
 
 CREATE TABLE "Field" (
@@ -2037,7 +1983,7 @@ CREATE TABLE "Exclusion" (
 CREATE TABLE "Verification" (
 	id INTEGER NOT NULL,
 	"by" TEXT NOT NULL,
-	at DATETIME,
+	at DATETIME NOT NULL,
 	revision TEXT,
 	"Concept_id" TEXT,
 	"Dataset_id" TEXT,
@@ -2119,10 +2065,105 @@ CREATE TABLE "Parameter" (
 	id INTEGER NOT NULL,
 	name TEXT NOT NULL,
 	required BOOLEAN,
-	type VARCHAR(8),
+	type TEXT NOT NULL,
 	"AttestedComputation_id" TEXT,
 	PRIMARY KEY (id),
 	FOREIGN KEY("AttestedComputation_id") REFERENCES "AttestedComputation" (id)
+);
+
+CREATE TABLE "Concept_tags" (
+	"Concept_id" TEXT,
+	tags TEXT,
+	PRIMARY KEY ("Concept_id", tags),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_isPartOf" (
+	"Concept_id" TEXT,
+	"isPartOf_id" TEXT,
+	PRIMARY KEY ("Concept_id", "isPartOf_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("isPartOf_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_hasPart" (
+	"Concept_id" TEXT,
+	"hasPart_id" TEXT,
+	PRIMARY KEY ("Concept_id", "hasPart_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("hasPart_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_references" (
+	"Concept_id" TEXT,
+	references_id TEXT,
+	PRIMARY KEY ("Concept_id", references_id),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY(references_id) REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_dependsOn" (
+	"Concept_id" TEXT,
+	"dependsOn_id" TEXT,
+	PRIMARY KEY ("Concept_id", "dependsOn_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("dependsOn_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_derivedFrom" (
+	"Concept_id" TEXT,
+	"derivedFrom_id" TEXT,
+	PRIMARY KEY ("Concept_id", "derivedFrom_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("derivedFrom_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_isReplacedBy" (
+	"Concept_id" TEXT,
+	"isReplacedBy_id" TEXT,
+	PRIMARY KEY ("Concept_id", "isReplacedBy_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("isReplacedBy_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_about" (
+	"Concept_id" TEXT,
+	about_id TEXT,
+	PRIMARY KEY ("Concept_id", about_id),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY(about_id) REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_sameAs" (
+	"Concept_id" TEXT,
+	"sameAs_id" TEXT,
+	PRIMARY KEY ("Concept_id", "sameAs_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("sameAs_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_relatedTo" (
+	"Concept_id" TEXT,
+	"relatedTo_id" TEXT,
+	PRIMARY KEY ("Concept_id", "relatedTo_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("relatedTo_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_definedBy" (
+	"Concept_id" TEXT,
+	"definedBy_id" TEXT,
+	PRIMARY KEY ("Concept_id", "definedBy_id"),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY("definedBy_id") REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Concept_source" (
+	"Concept_id" TEXT,
+	source_id TEXT,
+	PRIMARY KEY ("Concept_id", source_id),
+	FOREIGN KEY("Concept_id") REFERENCES "Concept" (id),
+	FOREIGN KEY(source_id) REFERENCES "Concept" (id)
 );
 
 CREATE TABLE "Dataset_tags" (
@@ -3572,6 +3613,13 @@ CREATE TABLE "Organization_source" (
 	PRIMARY KEY ("Organization_id", source_id),
 	FOREIGN KEY("Organization_id") REFERENCES "Organization" (id),
 	FOREIGN KEY(source_id) REFERENCES "Concept" (id)
+);
+
+CREATE TABLE "Executor_receipt" (
+	"Executor_id" INTEGER,
+	receipt TEXT,
+	PRIMARY KEY ("Executor_id", receipt),
+	FOREIGN KEY("Executor_id") REFERENCES "Executor" (id)
 );
 CREATE INDEX "ix_Agent_id" ON "Agent" (id);
 CREATE INDEX "ix_AttestedComputation_about_AttestedComputation_id" ON "AttestedComputation_about" ("AttestedComputation_id");

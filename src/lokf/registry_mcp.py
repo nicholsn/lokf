@@ -102,7 +102,7 @@ def _safe_name(concept_id: str) -> str | None:
     paths are refused before any path or URL is built from it."""
     name = "index.md" if not concept_id else concept_id.removesuffix(".md") + ".md"
     parts = pathlib.PurePosixPath(name).parts
-    if name.startswith(("/", "\\")) or ".." in parts or "\\" in name:
+    if name.startswith(("/", "\\")) or any(p.startswith(".") for p in parts) or "\\" in name:
         return None
     return name
 
@@ -110,7 +110,8 @@ def _safe_name(concept_id: str) -> str | None:
 def _as_markdown(doc: dict) -> str:
     """A concepts.jsonld document back as frontmatter and body. A source id
     the export rewrote goes back as authored, so the body's footnotes join it."""
-    import yaml
+    from io import StringIO
+    from lokf.parse import frontmatter_yaml
 
     from lokf.rdf import FOOTNOTE_KEY
 
@@ -120,8 +121,12 @@ def _as_markdown(doc: dict) -> str:
         front["sources"] = [_authored_source(entry, FOOTNOTE_KEY) for entry in sources]
     elif isinstance(sources, dict):
         front["sources"] = _authored_source(sources, FOOTNOTE_KEY)
-    fm = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
-    return f"---\n{fm}---\n\n{doc.get('body', '')}\n"
+    output = StringIO()
+    writer = frontmatter_yaml()
+    writer.default_flow_style = False
+    writer.sort_base_mapping_type_on_output = False
+    writer.dump(front, output)
+    return f"---\n{output.getvalue()}---\n\n{doc.get('body', '')}\n"
 
 
 def _authored_source(entry, key: str):
@@ -174,7 +179,7 @@ class RegistryTools:
         """The member's release zip and the folder in it that holds the
         bundle, fetched and opened once, and only when it matches the
         entry's checksum."""
-        from lokf.registry import _fetch, _sha256
+        from lokf.registry import _archive_prefix, _fetch, _sha256
 
         url = entry.distribution.get("archive")
         if not url:
@@ -188,14 +193,9 @@ class RegistryTools:
                 path = _fetch(str(url), self._scratch(entry, ".zip"))
                 if not entry.checksum or _sha256(path) == entry.checksum:
                     zf = zipfile.ZipFile(path)
-                    names = set(zf.namelist())
-                    tops = {n.split("/", 1)[0] for n in names
-                            if f"{n.split('/', 1)[0]}/index.md" in names}
-                    if "index.md" in names:
-                        held = (zf, "")
-                    elif len(tops) == 1:
-                        held = (zf, f"{tops.pop()}/")
-                    else:
+                    try:
+                        held = (zf, _archive_prefix(zf.namelist(), str(url)))
+                    except ValueError:
                         zf.close()
             except (OSError, ValueError, zipfile.BadZipFile, http.client.HTTPException):
                 held = None
@@ -238,7 +238,8 @@ class RegistryTools:
             try:  # resolve() itself refuses a NUL a reader typed into the IRI
                 root = pathlib.Path(entry.path).resolve()
                 f = (root / name).resolve()
-                if (f.is_relative_to(root) and f.is_file()
+                if (f.is_relative_to(root) and not any(p.startswith(".") for p in f.relative_to(root).parts)
+                        and f.is_file()
                         and f.stat().st_size <= DOCUMENT_MAX_BYTES):
                     return f.read_text(encoding="utf-8"), "checkout"
             except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
@@ -269,6 +270,25 @@ class RegistryTools:
             except (OSError, ValueError, UnicodeDecodeError, http.client.HTTPException):
                 return None
         return None
+
+    def _concept_data(self, entry, name: str, text: str) -> dict | None:
+        from lokf.model import RESERVED
+        from lokf.parse import effective_okf_version, parse_concept_text, parse_index_text, split_frontmatter
+
+        if pathlib.PurePosixPath(name).name in RESERVED:
+            return None
+        try:
+            # Read the root metadata only when legacy delimiters would affect discovery.
+            parts = split_frontmatter(text)
+            if parts is None:
+                return None
+            if parts != split_frontmatter(text, exact=True):
+                index = self._markdown(entry, "index.md", entry.base_iri, live=False)
+                if index and effective_okf_version(parse_index_text(index[0])) == "0.3":
+                    return None
+            return parse_concept_text(text, name)
+        except (ValueError, RecursionError):
+            return None  # A malformed document can still be returned as Markdown.
 
     @staticmethod
     def _owner(entry) -> dict:
@@ -327,7 +347,6 @@ class RegistryTools:
         member's namespace; concept {type, title, description, trust} is null
         when no document is held offline for it."""
         from lokf import trust
-        from lokf.parse import parse_concept_text
 
         res = self.registry.resolve(iri)
         if res.entry is None:
@@ -339,17 +358,13 @@ class RegistryTools:
         if res.concept_id and name:
             got = self._markdown(res.entry, name, iri, live=False)
             if got is not None:
-                try:
-                    data = parse_concept_text(got[0], name)
+                data = self._concept_data(res.entry, name, got[0])
+                if data is not None:
                     out["concept"] = {
                         "type": data.get("type"), "title": data.get("title"),
                         "description": data.get("description"),
                         "trust": trust.trust_summary(data),
                     }
-                # Someone else's frontmatter can fail in many ways (bad YAML, a
-                # list where a mapping belongs); the owner is still the answer.
-                except Exception:  # noqa: BLE001
-                    out["concept"] = None
         return out
 
     def neighbors(self, iri: str, depth: int = 1, limit: int = LIMIT_DEFAULT) -> dict:
@@ -408,7 +423,6 @@ class RegistryTools:
         read_from says where the text came from: the local checkout, the
         release zip, concepts.jsonld, or the source URL, live."""
         from lokf import trust
-        from lokf.parse import parse_concept_text
 
         if not iri:
             return {"iri": self.registry.id or None, "owner": None, "path": None,
@@ -425,12 +439,8 @@ class RegistryTools:
         if got is None:
             return {"error": f"{res.entry.base_iri} has no document {name} offline or at its source"}
         text, where = got
-        summary = None
-        if name != "index.md":
-            try:
-                summary = trust.trust_summary(parse_concept_text(text, name))
-            except Exception:  # noqa: BLE001 — the text is still worth returning
-                summary = None
+        data = self._concept_data(res.entry, name, text)
+        summary = trust.trust_summary(data) if data is not None else None
         return {"iri": iri, "owner": self._owner(res.entry), "path": name,
                 "read_from": where, "markdown": text, "trust": summary}
 

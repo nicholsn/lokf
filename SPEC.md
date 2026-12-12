@@ -1,25 +1,18 @@
 # Linked Open Knowledge Format (LOKF)
 
-**Version 0.2 — Draft**
-**Status:** Proposal · Profile of Google Open Knowledge Format (OKF) v0.2
-**Model:** Defined entirely in LinkML (`lokf.yaml`); all other artifacts are generated from it.
-**Realized by:** `lokf.yaml` / the `lokf` package at 0.11.0 — the format version and the
-artifact version are separate tracks (§12).
+**Version 0.3 — Draft**
+**Status:** Proposal · Profile of [Open Knowledge Format (OKF) v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/527e81aff55992be21507e97004286789126f88c/SPEC.md)
+**Model:** The authoring vocabulary is defined in LinkML (`lokf.yaml`).
+**Implementation:** Unreleased changes to the `lokf` toolkit. See §12 for versioning.
 
-LOKF is a semantic, ontology-grounded **profile of the Google Open Knowledge
-Format (OKF)**. It keeps everything that makes OKF pleasant — a directory of
-markdown files, each with a small YAML frontmatter block describing one concept,
-readable with `cat` and diffable in git — and adds the one thing OKF
-deliberately leaves out: **formal meaning**. In LOKF, every field, type, and
-relationship is bound to an established web vocabulary (schema.org, W3C DCAT,
-W3C PROV-O), so that a bundle of markdown files is *simultaneously* human-readable
-prose and, once a generated JSON-LD `@context` is attached, valid **JSON-LD that
-expands losslessly to RDF triples**.
+LOKF is a semantic profile of the **Open Knowledge Format (OKF)**. Authors
+write each concept as Markdown with YAML frontmatter. LOKF maps declared
+fields, types and relations to RDF using vocabularies including schema.org,
+DCAT and PROV-O. Readers can browse the Markdown or query the bundle as a graph.
 
-The whole format is specified as a single **LinkML** schema. From that one source
-we generate the JSON-LD context, a JSON Schema (validation), SHACL shapes
-(RDF-graph validation), and an OWL ontology (reasoning). Nothing in this document
-is hand-maintained twice.
+The LinkML model drives generation of the JSON-LD context, JSON Schema,
+SHACL shapes and OWL ontology. This specification also defines how a consumer
+discovers concepts, resolves paths and derives trust from the authored data.
 
 ---
 
@@ -106,15 +99,20 @@ Because meaning lives in the model, adding a field or a type is a one-line chang
 
 ## 4. Bundle structure
 
-Identical to OKF §3. A bundle is a directory tree of markdown files; `index.md`
-and `log.md` remain reserved; distribution as a git repo is recommended. LOKF adds
-**two optional keys to the bundle-root `index.md` frontmatter** (the one place OKF
-already permits frontmatter in an index):
+A bundle is a directory tree. A UTF-8 `.md` file with a non-empty string
+`type` is a concept. Skip Markdown without concept metadata, hidden files and
+directories, and symlinks that leave the bundle. Other files are assets.
+`index.md` and `log.md` are reserved at every level. Only the root index may
+carry frontmatter. Producers regenerating it MUST preserve that frontmatter,
+including extension keys. Root metadata applies to the bundle as a whole. OKF
+defines `okf_version`, `title`, `description` and `license` (an SPDX expression
+or a path to the license). LOKF also supports a license IRI and adds semantic
+metadata such as `base_iri` and `context`.
 
 ```yaml
 ---
-lokf_version: "0.2"          # LOKF version this bundle targets
-okf_version: "0.2"           # OKF version it remains compatible with
+lokf_version: "0.3"          # LOKF version this bundle targets
+okf_version: "0.3"           # OKF version it remains compatible with
 base_iri: https://acme.example/knowledge/     # resolves Concept IDs to Concept IRIs
 context: https://w3id.org/lokf/context.jsonld # the @context to attach to concepts
 title: Acme Knowledge Bundle
@@ -138,9 +136,12 @@ Every concept is a UTF-8 markdown file: a YAML **frontmatter** block followed by
 markdown **body**, exactly as in OKF. LOKF specifies what the frontmatter keys
 *mean* by mapping each to an RDF property.
 
-The block comes first in the file: only a byte order mark or blank lines may
-stand before it. It opens and closes at the first two lines that are `---` with
-nothing after it but spaces or tabs, so a `---` inside a value does not end it.
+Producers MUST start the file with an exact `---` line, end the block with an
+exact `---` line and write a YAML 1.2 core mapping with unique keys. Quote
+version strings and other values that could be read as numbers or booleans.
+When updating a file, preserve unknown keys at every level and retain the
+spelling of unchanged values where practical. Use `x-<producer>-<name>` for
+new producer-specific extensions.
 
 ### 5.1 Core frontmatter fields
 
@@ -211,43 +212,60 @@ relations:
     relation_label: "join on customer_id"
 ```
 
-Human-facing markdown links in the body (OKF §5) remain valid and encouraged;
+Human-facing markdown links in the body (OKF §6) remain valid and encouraged;
 the typed fields are the machine-readable layer that carries the *kind* of link.
 
 ### 5.3 Body
 
-Unchanged from OKF §4.2. Standard markdown, structural headings preferred. The
-conventional headings `# Schema`, `# Examples`, and `# Citations` retain their OKF
-meaning (v0.2 adds `# Computation`, §5.4). The body is mapped to `schema:text` in
-the RDF projection.
+The body uses CommonMark with GFM tables and footnotes. `Schema`, `Examples`
+and `Computation` are conventional headings. A footnote label can identify a
+`sources` entry by its `id`. Legacy bundles may still contain a `Citations`
+section. The body projects as `schema:text`.
 
-### 5.4 Trust, provenance, and lifecycle (OKF v0.2)
+A Markdown inline or reference-style link to a concept contributes a directed
+`dcterms:relation` edge. The same applies when an OKF path field (`resource`,
+`sources[].resource`, `computation`, `executor.resource` or `attester.resource`)
+points to a concept. A deprecated concept's `superseded_by` path instead
+contributes the more specific `dcterms:isReplacedBy` edge. Ignore fragments for
+file lookup. Assets, directories and missing targets contribute no concept
+edge. Only the directory tree gives implicit parentage.
 
-OKF v0.2 adds optional frontmatter families answering "where did this come
+Paths are case-sensitive URI references. A scheme identifies an external URI,
+a leading `/` starts at the bundle root, and other paths start at the referring
+file's directory. Percent-encode spaces. Consumers MUST keep local reads
+within the bundle. For OKF 0.2 or earlier, or an unversioned bundle, a missing
+file-relative path field may also resolve from the bundle root. LOKF typed
+relation fields continue to take Concept IDs or IRIs as defined in §5.2.
+
+### 5.4 Trust, provenance, and lifecycle (OKF v0.3)
+
+OKF defines optional frontmatter families answering "where did this come
 from," "how much should I trust it," and "is it still current." LOKF binds each
 to a formal vocabulary so trust signals are *queryable RDF*, not just YAML. All
 families are optional; their absence carries meaning (an unverified concept is
 distinguishable, never rejected).
 
 <!-- --8<-- [start:trust-fields-table] -->
-| Field          | OKF v0.2 | RDF property (`slot_uri`) | Range        | Notes |
+| Field          | OKF v0.3 | RDF property (`slot_uri`) | Range        | Notes |
 |----------------|:---:|---------------------------------|--------------|-------|
 | `sources`      |  ✅ | `schema:isBasedOn`              | Source*      | close: `dcterms:source`, `prov:wasDerivedFrom` (primary IRI is owned by `derivedFrom`). |
 | `exclusions`   |     | `lokf:excludes`                 | Exclusion*   | `{resource, reason, by?}`: the materials looked at and left out on purpose, never `schema:isBasedOn`. LOKF's own field. |
 | `usage_window` |  ✅ | `lokf:usageWindow`              | UsageWindow  | `{from, to}` → `dcat:startDate`/`dcat:endDate` on a `dcterms:PeriodOfTime`. Sibling of `sources`; a Source entry MAY override. |
 | `generated`    |  ✅ | `prov:wasGeneratedBy`           | Generation   | `{by, at}` → `prov:wasAssociatedWith` + `prov:endedAtTime` on a `prov:Activity`. Supersedes `timestamp`. |
-| `revised`      |     | `lokf:revised`                  | Revision     | `{by, at}`: the latest in-place edit, kept apart from `generated`, which then stays the production event. A single mapping, never a list. LOKF's own field. |
-| `verified`     |  ✅ | `lokf:verified`                 | Verification*| Each `{by, at}` a `lokf:Verification` (⊑ `prov:Activity`); `by` is REQUIRED, since trust tiers derive from it. A bare mapping MUST be read as a one-element list. |
+| `revised`      |     | `lokf:revised`                  | Revision     | `{by, at}`: the latest in-place edit, including the actor responsible. A single mapping, never a list. LOKF's own field. |
+| `verified`     |  ✅ | `lokf:verified`                 | Verification*| Each `{by, at}` a `lokf:Verification` (⊑ `prov:Activity`); Both `by` and `at` are REQUIRED. A bare mapping MUST be read as a one-element list. |
 | `refuted`      |     | `lokf:refuted`                  | Refutation*  | Each `{by, at, reason}` a `lokf:Refutation` (⊑ `prov:Activity`): the negative counterpart of `verified`; `by` and `reason` REQUIRED. A bare mapping MUST be read as a one-element list. LOKF's own field. |
 | `status`       |  ✅ | `schema:creativeWorkStatus`     | enum         | `draft \| stable \| deprecated`; absent ⇒ stable. Enum meanings: ADMS status IRIs. |
+| `superseded_by` | ✅ | `dcterms:isReplacedBy` | path | One replacement for a deprecated concept. Uses the path rules in §5.3. |
 | `stale_after`  |  ✅ | `schema:expires`                | dateTime     | The instant from which the concept is stale (OKF §5.5). A bare `YYYY-MM-DD` means that day at `00:00:00Z`. |
 <!-- --8<-- [end:trust-fields-table] -->
 
-Every timestamp in these families is an ISO 8601 datetime, as in OKF §5, and
-projects as `xsd:dateTime`. LOKF adds one shorthand: a bare `YYYY-MM-DD` in any
-of them means that day at midnight UTC. `lokf` applies it before validating, so
-a bundle written with dates and one written with datetimes validate and project
-the same way.
+OKF timestamps accept an RFC 3339 date-time with an offset or a calendar date
+interpreted at midnight UTC. The toolkit normalizes quoted and native date
+values for `xsd:dateTime`. A date-time without an offset is invalid.
+`stale_after` takes effect at the specified instant. A malformed nonempty
+expiry requires review. An unknown lifecycle status is displayed as authored
+and is excluded by a filter for current knowledge.
 
 A `generated`, `revised`, `verified[]` or `refuted[]` event may carry **`revision`** (`lokf:revision`):
 the state of the resource the event refers to, as a commit id, an ETag or
@@ -260,19 +278,11 @@ own field, proposed for OKF under the same name
 ([knowledge-catalog#437](https://github.com/GoogleCloudPlatform/knowledge-catalog/issues/437));
 it moves to the OKF subset if OKF adopts it.
 
-**`revised`** (`lokf:revised`) records the latest in-place edit apart from
-`generated`. A producer that writes it keeps `generated` as the production
-event and never rewrites it, and overwrites `revised` on each later edit: a
-single `{by, at}` mapping, never a list, a `lokf:Revision` (⊑ `prov:Activity`)
-that may carry `revision` as the other events do. A producer that does not
-write it may keep restamping `generated.at`, as 0.8.0 bundles do. Consumers
-read the last meaningful change as the later of `generated.at` and
-`revised.at`, so both styles read the same way; `lokf validate` rejects a
-`revised.at` earlier than `generated.at`. `revised` is LOKF's own field,
-proposed for OKF in
-[open-knowledge-format#28](https://github.com/GoogleCloudPlatform/open-knowledge-format/issues/28),
-which settles `generated` as the immutable production event; it moves to the
-OKF subset if OKF adopts it.
+**`revised`** (`lokf:revised`) records who made the most recent in-place
+edit. When targeting OKF 0.3, advance `generated.at` on each meaningful edit
+so every OKF reader can assess verification. A LOKF reader uses the later of
+`generated.at` and `revised.at` to support older bundles that recorded edits
+only in `revised`. Validation reports a revision earlier than generation.
 
 **`refuted`** (`lokf:refuted`) is the negative counterpart of `verified`: each
 `{by, at, reason}` is a `lokf:Refutation` (⊑ `prov:Activity`), an actor's
@@ -287,7 +297,7 @@ yes. `refuted` is LOKF's own field, proposed for OKF in
 it moves to the OKF subset if OKF adopts it.
 
 **Source entries** (`sources[]`): `resource` (REQUIRED → `schema:url`; a URL,
-bundle-relative path, or scope descriptor), `id` (footnote join key and the
+file-relative or root-relative path, or scope descriptor), `id` (footnote join key and the
 source node's IRI, see below), `title` (`schema:name`), `author`
 (`schema:author`, an actor literal), `usage_count` (`lokf:usageCount`),
 `last_modified` (`schema:dateModified` — the *source's* recency, distinct from
@@ -307,8 +317,8 @@ fragment of the concept's expanded IRI: `id: changelog` on
 a concept IRI with a fragment of its own, as under a `base_iri` ending in
 `#`, takes `#<fragment>//<id>`. The label is percent-encoded, `/` included,
 and a path-derived Concept ID has no empty segment, so the node names no
-concept and no other concept's label. With no `base_iri` the node is the
-relative `<Concept ID>#<id>`. Two concepts may give one label to two passages
+concept and no other concept's label. Without a public `base_iri`, the toolkit resolves the
+concept against the bundle directory’s file URI (§7.1). Two concepts may give one label to two passages
 of one file: each gets its own node and `excerpt`, and `schema:url` joins
 them. An absolute IRI or a CURIE names one node that every concept giving it
 shares, so it SHOULD carry one passage, or no `excerpt`; another passage of
@@ -330,13 +340,13 @@ tell "nobody looked at this" from "someone looked and set it aside".
 `lokf validate` warns when one concept lists the same material under both
 `sources` and `exclusions`. `exclusions` is LOKF's own field.
 
-**Actors** (`generated.by`, `revised.by`, `verified[].by`, `refuted[].by`, `exclusions[].by`, `sources[].author`) follow OKF §7
-(`<producer>/<version>`, `human:<id>`, `process:<id>`) and are carried as plain
-literals — never coerced to IRIs, since `human:x` would silently mint an IRI in
-an unregistered URI scheme and `a/b` would resolve document-relative. Trust
-tiers derive from the `human:` prefix: absent `verified` ⇒ **unverified**;
-non-human actors only ⇒ **machine-confirmed**; any `human:` actor ⇒
-**human-reviewed**.
+**Actors** in events and source authorship are plain strings of the form
+`<producer>/<version>` or `<scheme>:<id>`. A valid verification contributes
+to the trust tier when dated at or after the last meaningful change. When no
+generation or revision is present, all valid dated checks count. A current
+`human:<id>` check yields **human-reviewed**. Current checks solely by other
+actors, including `team:`, yield **machine-confirmed**. With no current checks
+the tier is **unverified**. Consumers retain earlier checks as history.
 
 **Attested Computations** (`type: AttestedComputation`; OKF writes
 `Attested Computation`) carry a sanctioned, immutable recipe — semantically a
@@ -345,11 +355,17 @@ non-human actors only ⇒ **machine-confirmed**; any `human:` actor ⇒
 `schema:name`, a designed Parameter-kind class, `schema:valueRequired`),
 `computation` (optional file path → `lokf:computation`), `executor`
 (`{resource, receipt}` → `lokf:executor`), `attester` (`{resource}` →
-`lokf:attester`). Because the `type` key inside a parameter shares the global
-`@type` alias, ParameterType values expand to designed classes — `type: integer`
-yields the true triple `_:p rdf:type lokf:IntegerParameter` (each such class is
-declared a subclass of `lokf:Parameter` carrying its XSD value space), not a
-false `xsd:integer` typing of a non-literal node.
+`lokf:attester`). Each parameter requires a name and a type. The optional `required` flag
+defaults to false. The runtime can define its own type names. Common types
+map to LOKF Parameter subclasses, including `integer` and `timestamp`. Other
+type names survive projection in `schema:additionalType` on a `lokf:Parameter`.
+
+A declared `computation` file takes precedence. Otherwise use the first fenced
+code block in the section whose ATX heading is `Computation`, including its
+subsections until the next heading at the same or a higher level. A missing
+definition, runtime or attester makes a computation ineligible for attestation.
+The toolkit describes the contract. Establishing that a particular value was
+attested requires a runtime receipt and a successful verdict for that run.
 
 ---
 
@@ -363,7 +379,7 @@ meaningful edit is the later of `generated.at` and `revised.at` (§5.4), so a
 producer that writes `revised` and one that restamps `generated.at` are read
 alike; `edited_since_human_review` is true only when that edit is later than
 the review. Comparisons preserve time-of-day and normalize offsets; bare dates
-and naive timestamps use UTC. Missing or malformed times produce false, meaning
+use midnight UTC and date-times require an offset. Missing or malformed times produce false, meaning
 unknown rather than proof that content is unchanged. A verification's revision
 identifier does not change this derivation.
 
@@ -504,8 +520,14 @@ concept frontmatter (YAML)  +  lokf.context.jsonld  =  JSON-LD
                                         RDF triples
 ```
 
-No new syntax, no parallel file. The author writes OKF; the context supplies the
-meaning.
+The context maps fields on an individual document. A bundle-aware projection
+also mints missing IDs, resolves paths against their source files, and extracts
+Markdown edges (§5.3). For a hash namespace such as `https://example.org/kb#`,
+concept IDs use the fragment, while local file URLs use the directory
+`https://example.org/kb/`. A citation to `proof.md#passage` thus retains
+its passage anchor at `https://example.org/kb/proof.md#passage`. Use `lokf convert` or `Bundle.graph()` for that graph.
+When a bundle has no public base IRI, local projection uses its directory’s
+`file:` URI. Set `base_iri` before publishing portable identifiers.
 
 ### 7.2 Worked example
 
@@ -568,24 +590,25 @@ The `type: Metric` field became `rdf:type lokf:Metric`; the typed relations beca
 
 ### 7.3 The two aliases
 
-The published context makes exactly two changes on top of the raw LinkML output,
-both standard JSON-LD keyword aliasing, so that unmodified OKF frontmatter behaves
-as Linked Data:
+The published context provides two JSON-LD keyword aliases.
 
 - `type` → `@type` — OKF's required field designates the RDF class.
 - `id` → `@id` — the concept's IRI is the RDF subject.
 
-Everything else (`title`, `derivedFrom`, `tags`, …) maps to its ontology property
-directly from the model.
+The context also keeps actor strings literal and supplies scoped terms for
+checksums and parameter kinds. Inside `parameters`, `type: timestamp` identifies
+a date-time parameter. A concept’s legacy `timestamp` field keeps its
+`schema:dateModified` mapping.
 
 ---
 
 ## 8. Conformance
 
-A bundle is **LOKF v0.2 conformant** if:
+A bundle is **LOKF v0.3 conformant** if:
 
-1. It is a conformant **OKF v0.2** bundle (OKF §11): every non-reserved `.md` file
-   has parseable YAML frontmatter with a non-empty `type`.
+1. It conforms to OKF v0.3 §11. Frontmatter blocks in bundle Markdown are
+   mappings and reserved files follow the index and log conventions. A README
+   or other untyped Markdown file is permitted.
 2. Every `type` value that names a LOKF class (§6) is used consistently with that
    class's mappings. Unknown types are permitted: they are read as
    `lokf:Concept`, and the original string is kept in `additionalType` so
@@ -598,18 +621,18 @@ A bundle is **LOKF v0.2 conformant** if:
    is consumed as plain OKF.)
 4. Typed relation fields (§5.2), when present, use the predicates defined here.
 5. When the trust, lifecycle, provenance, or computation families (§5.4) are
-   present, they follow OKF v0.2 §5–§10. Consumers MUST treat a bare `verified`
-   mapping as a one-element list, MUST NOT reject a concept for missing any
-   optional family, and SHOULD derive trust tiers and staleness only from the
-   fields specified there.
+   present, consumers follow OKF v0.3 §§5–11. Treat null, empty string and
+   empty list as absent. Accept one item for `tags`, `sources`, `verified` and
+   `parameters`. A scalar tag containing commas is one tag. Ignore family
+   entries missing required keys and retain unknown vocabulary values.
 
 As in OKF, consumers MUST be permissive: missing optional fields, unknown `type`
 values, unknown frontmatter keys, and broken cross-links MUST NOT cause rejection.
 `lokf convert`, `query` and `serve` are consumers in this sense and accept any
-conformant bundle. `lokf validate` is stricter: it checks the schema of §9, and
-a conformant bundle can fail it — for an undeclared `type` or key, or a
-malformed actor. Conformance is the floor a consumer must accept; passing
-`lokf validate` is the bar a producer aims for.
+conformant bundle. `lokf validate` checks plain OKF input when the bundle
+declares `okf_version: "0.3"`, or when it omits the version and has no LOKF
+namespace or context. The root index is optional. A `lokf_version` or a
+selected domain vocabulary selects the LOKF producer checks. Older Linked Data bundles also use the LinkML producer checks.
 
 ---
 
@@ -643,11 +666,16 @@ validate on their own and then merge into one subject in the graph. `lokf
 validate --check-ids` adds that pass, failing a bundle in which any IRI is
 declared by more than one file. JSON Schema alone cannot check referential integrity: a relation target is
 just a string, so a stale or invented IRI passes. `lokf validate --check-refs` adds that pass, over every typed-relation
-slot and each `relations[].target`. Both are opt-in, so the default verdict
-uses JSON Schema plus reserved-log checks. Reference-check scope is the bundle's own namespace — a relative ref,
+slot and each `relations[].target`. Both checks are opt-in. The default LOKF
+producer validation uses JSON Schema and reserved-log checks. A plain OKF 0.3
+bundle uses the open validation rules in §8. Reference-check scope is the bundle's own namespace — a relative ref,
 or an IRI under `base_iri` — because a bundle can only vouch for what it
 contains; `definedBy` and `source` are defined as taking an external resource,
 so off-site targets are not errors.
+
+For a deprecated concept, `--check-refs` also checks that a local
+`superseded_by` path identifies a concept. A directory, asset or untyped
+Markdown file cannot serve as a replacement.
 
 An absolute source `id` merges the same way: it names one source node that
 every concept giving it shares (§5.4). Concepts that give it different
@@ -662,27 +690,21 @@ description or a file too large to search, stays a warning.
 
 ### Local resource checks
 
-`lokf validate --check-resources` checks local `resource`,
-`sources[].resource` and `exclusions[].resource` paths. A source or exclusion
-may be a pattern (`docs/*.svg`); it must match at least one resource, and every
-match must resolve to an existing file or directory inside the root. Use `--root DIR` to choose their resolution root;
-the default is the nearest enclosing Git repository, or the bundle's parent
-outside Git. Files and directories are accepted. Missing paths and paths
-escaping the root (including through symlinks) are errors. URI/CURIE values
-are never fetched. Use portable relative paths; Windows drive paths cannot
-be checked on a non-Windows host.
-
-A Source or Exclusion may contain a prose scope description. Unprefixed values
-containing whitespace are reported as unchecked descriptions, with a warning.
-Prefix local paths containing spaces with `./` (or use an absolute path within
-the root) to make them unambiguous. Concept `resource` values are always paths
-or identifiers, not scope descriptions. No resource checks run by default.
+`lokf validate --check-resources` checks local path fields. A 0.3 bundle uses
+the file and bundle paths in §5.3. The LOKF `exclusions` extension follows
+the same resolution policy. A source scope description receives a warning.
+External URIs are never fetched. Older bundles can use the toolkit’s legacy
+resource root for explicit resource and excerpt checks (`--root DIR`, defaulting
+to the enclosing Git repository or the bundle’s parent).
+LOKF permits source and exclusion patterns such as `docs/*.svg` in these
+checks. At least one file or directory must match, and each match must stay
+inside the applicable root.
 
 ### Excerpt checks
 
 `lokf validate --check-excerpts` finds each `sources[].excerpt` in its
-`resource`, resolved as the resource checks resolve a path: inside the same
-root, `--root` included, with nothing fetched. The comparison collapses each
+`resource`, using the same path resolution and boundary as the resource
+checks. The comparison collapses each
 run of whitespace to one space and folds case, and keeps punctuation: a bundle
 quotes prose, and a dropped "not" matters where a dropped comma rarely does.
 `...` (also `…`, `[...]` and `[…]`) marks a gap: an excerpt is at most two
@@ -723,17 +745,14 @@ rejects a malformed value rather than passing it through to RDF:
 | Field | Constraint |
 |---|---|
 | `base_iri` | absolute `http(s)`, ending in `/` or `#` so IDs mint by plain concatenation and prefix routing respects segment boundaries |
-| `generated.by`, `revised.by`, `verified[].by`, `refuted[].by`, `exclusions[].by` | `human:<id>`, `process:<id>`, or `<producer>/<version>` — the §7 actors the trust tiers read |
-| `sources[].author` | any `<prefix>:<id>` or `<producer>/<version>`; deliberately looser than `by`, since source authorship is commonly a team or an org |
+| `generated.by`, `revised.by`, `verified[].by`, `refuted[].by`, `exclusions[].by`, `sources[].author` | an actor in `<scheme>:<id>` or `<producer>/<version>` form |
 | `email` | an address shape (`local@domain.tld`) |
 | `typicalAgeRange` | an age range as schema.org writes it: `8-12`, or `13-` for 13 and over |
 | `distribution[].checksum.checksum_value` | a whole digest in lowercase hex, as long as its `algorithm` makes it: 32 (md5), 40 (sha1), 56 (sha224), 64, 96 or 128 digits |
 
 These tighten what was previously accepted: a bundle whose `base_iri` lacks a
 trailing `/`, or whose `by` is a bare name, validated before and does not now.
-None of them narrows OKF. The actor patterns are the three forms of OKF §7,
-plus the `<prefix>:<id>` form OKF's own example uses for `sources[].author`, and
-every field OKF defines keeps OKF's range of values. Timestamps are `date-time`
+Timestamps are `date-time`
 in the JSON Schema, as in OKF §5. The bare-date shorthand of §5.4 is applied by
 `lokf` before it validates, so a client that checks raw frontmatter against
 `lokf.schema.json` on its own must write the full datetime.
@@ -743,8 +762,7 @@ patterns, each slot's `required` flag and each class's `slot_usage`, including
 its `recommended` fields, so a client that cannot run `lokf validate` can still
 check a value against the same rules.
 
-Both validators are closed-world: a concept naming a type or frontmatter key
-this schema doesn't declare fails. A domain vocabulary (§6.2) declares the
+The LOKF producer schema checks declared types and fields. A domain vocabulary (§6.2) declares the
 bundle's own; `lokf validate --schema your-vocabulary.yaml` checks against both,
 `--check-refs` resolves the relation slots of both, and `lokf convert`, `query`
 and `serve` take the same `--schema` to project its classes and slots under
@@ -831,7 +849,7 @@ repos:
       concepts: https://acme.example/knowledge/concepts.jsonld # offline document access
       archive:  https://acme.example/releases/knowledge-v1.zip # the release it was registered from
     checksum: sha256:…                               # digest of that archive
-    void: { triples: 157, class_partition: { Metric: 1, Dataset: 1, GlossaryTerm: 1, AttestedComputation: 1 } }
+    void: { triples: 171, class_partition: { Metric: 1, Dataset: 1, GlossaryTerm: 1, AttestedComputation: 1 } }
     id_index:                                        # explicit `id:` IRIs outside base_iri → Concept ID
       https://acme.example/legacy/wau: metrics/weekly-active-users
     status: ok
@@ -954,16 +972,19 @@ The intended runtime model, layered on the primitives above:
 
 ## 12. Versioning
 
-LOKF versions are `<major>.<minor>`, tracking OKF's scheme. A minor bump adds
-backward-compatible fields, types, relation predicates, or mappings; a major bump
-may rename required fields or change reserved filenames. Bundles declare their
-target with `lokf_version` in the root `index.md`.
+Before 1.0 a minor format revision can change how a consumer reads a value.
+LOKF 0.3 adopts OKF 0.3’s file-relative path fields and current-verification
+rule (§5). Older and unversioned bundles have the path fallback in §5.3.
+Recompute trust tiers from event dates for every version. A former
+human-reviewed tier can therefore decrease after an edit. To migrate a
+bundle, qualify root paths with `/`, review old checks, and set both format
+versions to `"0.3"` in the root index.
 
-The LinkML schema and the `lokf` package carry their own, independent
-`<major>.<minor>.<patch>` version (currently 0.11.0), so the toolkit can ship fixes
-without implying a format change: LOKF v0.2 is realized by schema 0.11.0. Because the
-format is defined in LinkML, a format version is pinned by a tagged `lokf.yaml`, and
-the context/schema/shapes/OWL for it are reproducible by regeneration.
+When only `lokf_version: "0.3"` is present, the toolkit applies OKF 0.3
+reading rules. An explicit `okf_version` selects the upstream version.
+
+The LinkML schema and the `lokf` package carry their own version (currently 0.11.0).
+The 0.3 profile is under development for the next toolkit release.
 
 A domain vocabulary (§6.2) versions on its own track and pins the `lokf.yaml`
 it imports; adding one changes neither the bundle nor its `lokf_version`.
@@ -1002,6 +1023,6 @@ README.md               How the pieces fit and how to regenerate them.
 | `owl`     | `http://www.w3.org/2002/07/owl#`               |
 | `xsd`     | `http://www.w3.org/2001/XMLSchema#`            |
 
-*LOKF v0.2 is a draft profile and is not affiliated with or endorsed by Google.
+*LOKF v0.3 is a draft profile and is not affiliated with or endorsed by Google.
 "Open Knowledge Format" and "OKF" refer to the format published by Google Cloud;
 LOKF builds on it under its open terms.*

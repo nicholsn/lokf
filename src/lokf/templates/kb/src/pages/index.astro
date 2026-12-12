@@ -9,7 +9,7 @@ import { loadVocabulary } from '../lib/graph-data';
 import { typeTitle } from '../lib/labels.mjs';
 
 const { concepts } = await loadBundle();
-const index = (await getCollection('editorial'))[0];
+const index = (await getCollection('editorial', ({ id }) => id === 'index'))[0];
 const editorial = index ? await render(index) : undefined;
 const temporal = await loadTemporalEvidence();
 const { views } = await loadViews();

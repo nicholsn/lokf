@@ -145,9 +145,9 @@ def test_get_vocabulary_all_returns_the_full_manifest():
 
 def test_bundle_summary():
     summary = mcp.bundle_summary(BUNDLE)
-    assert summary["triple_count"] == 161
+    assert summary["triple_count"] == 171
     assert summary["concept_count"] == 8
-    assert summary["relation_edge_count"] == 12
+    assert summary["relation_edge_count"] == 22
 
 
 def test_all_tool_results_json_serializable():

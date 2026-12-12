@@ -3,6 +3,7 @@
 <https://acme.example/knowledge/computations/weekly-active-users-count#metric-defs-rfc> <http://schema.org/name> "Metric definitions RFC" .
 <https://acme.example/knowledge/computations/weekly-active-users-count#metric-defs-rfc> <http://schema.org/url> "https://wiki.acme.example/rfc/metric-defs"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/metrics/weekly-active-users> .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/references/skills/run-on-bq> .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/about> <https://acme.example/knowledge/glossary/active-user> .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/creativeWorkStatus> "stable" .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/description> "The sanctioned computation of WAU for a trailing 7-day window ending on a given day." .
@@ -12,14 +13,15 @@
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/keywords> "growth" .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/name> "Weekly Active Users count" .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/runtimePlatform> "bigquery" .
-<https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/text> "# Computation\n\n    SELECT COUNT(DISTINCT user_id) AS wau\n    FROM `acme.events.user_events`\n    WHERE event_name IN UNNEST(@qualifying_events)\n      AND DATE(event_ts) BETWEEN DATE_SUB(@week_end, INTERVAL 6 DAY) AND @week_end\n\nThe computation binds only the declared parameters; qualifying events are\nfixed by the metric definitions RFC.[^metric-defs-rfc] Backs the\n[Weekly Active Users](/metrics/weekly-active-users.md) metric.\n\n[^metric-defs-rfc]: Metric definitions RFC" .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <http://schema.org/text> "# Computation\n\n```sql\nSELECT COUNT(DISTINCT user_id) AS wau\nFROM `acme.events.user_events`\nWHERE event_name IN UNNEST(@qualifying_events)\n  AND DATE(event_ts) BETWEEN DATE_SUB(@week_end, INTERVAL 6 DAY) AND @week_end\n```\n\nThe computation binds only the declared parameters; qualifying events are\nfixed by the metric definitions RFC.[^metric-defs-rfc] Backs the\n[Weekly Active Users](/metrics/weekly-active-users.md) metric.\n\n[^metric-defs-rfc]: Metric definitions RFC" .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/AttestedComputation> .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <http://www.w3.org/ns/prov#wasDerivedFrom> <https://acme.example/knowledge/tables/user-events> .
-<https://acme.example/knowledge/computations/weekly-active-users-count> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n3 .
-<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/attester> _:c14n14 .
-<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/executor> _:c14n7 .
-<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/parameter> _:c14n2 .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n4 .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/attester> _:c14n0 .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/executor> _:c14n14 .
+<https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/parameter> _:c14n3 .
 <https://acme.example/knowledge/computations/weekly-active-users-count> <https://w3id.org/lokf/verified> _:c14n8 .
+<https://acme.example/knowledge/datasets/events> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/datasets/events> <http://schema.org/dateModified> "2026-06-28T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/datasets/events> <http://schema.org/description> "All product analytics events across web and mobile." .
 <https://acme.example/knowledge/datasets/events> <http://schema.org/hasPart> <https://acme.example/knowledge/tables/user-events> .
@@ -29,6 +31,7 @@
 <https://acme.example/knowledge/datasets/events> <http://schema.org/text> "The events dataset contains the raw and modeled event tables, including\n[User Events](/tables/user-events.md)." .
 <https://acme.example/knowledge/datasets/events> <http://schema.org/url> "https://console.cloud.google.com/bigquery?p=acme&d=events"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 <https://acme.example/knowledge/datasets/events> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://schema.org/Dataset> .
+<https://acme.example/knowledge/glossary/active-user> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/metrics/weekly-active-users> .
 <https://acme.example/knowledge/glossary/active-user> <http://schema.org/alternateName> "AU" .
 <https://acme.example/knowledge/glossary/active-user> <http://schema.org/keywords> "glossary" .
 <https://acme.example/knowledge/glossary/active-user> <http://schema.org/name> "Active User" .
@@ -36,8 +39,8 @@
 <https://acme.example/knowledge/glossary/active-user> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://schema.org/DefinedTerm> .
 <https://acme.example/knowledge/glossary/active-user> <http://www.w3.org/2000/01/rdf-schema#isDefinedBy> <https://wiki.acme.example/rfc/metric-defs> .
 <https://acme.example/knowledge/glossary/active-user> <http://www.w3.org/2004/02/skos/core#definition> "A user who has performed at least one qualifying event in the period of interest." .
-<https://acme.example/knowledge/glossary/active-user> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n0 .
-<https://acme.example/knowledge/glossary/active-user> <https://w3id.org/lokf/verified> _:c14n5 .
+<https://acme.example/knowledge/glossary/active-user> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n1 .
+<https://acme.example/knowledge/glossary/active-user> <https://w3id.org/lokf/verified> _:c14n6 .
 <https://acme.example/knowledge/metrics/weekly-active-users#metric-defs-rfc> <http://schema.org/author> "team:analytics" .
 <https://acme.example/knowledge/metrics/weekly-active-users#metric-defs-rfc> <http://schema.org/dateModified> "2026-05-12T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/metrics/weekly-active-users#metric-defs-rfc> <http://schema.org/name> "Metric definitions RFC" .
@@ -46,6 +49,9 @@
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <http://schema.org/name> "WAU Look (production dashboard)" .
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <http://schema.org/url> "https://looker.acme.example/looks/wau"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <https://w3id.org/lokf/usageCount> "3200"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/computations/weekly-active-users-count> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/glossary/active-user> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/computations/weekly-active-users-count> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/glossary/active-user> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://schema.org/author> <https://acme.example/people/jsmith> .
@@ -65,7 +71,7 @@
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://schema.org/version> "2.1" .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/Metric> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://www.w3.org/ns/prov#wasDerivedFrom> <https://acme.example/knowledge/tables/user-events> .
-<https://acme.example/knowledge/metrics/weekly-active-users> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n1 .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://www.w3.org/ns/prov#wasGeneratedBy> _:c14n2 .
 <https://acme.example/knowledge/metrics/weekly-active-users> <https://w3id.org/lokf/excludes> _:c14n16 .
 <https://acme.example/knowledge/metrics/weekly-active-users> <https://w3id.org/lokf/formula> "COUNT(DISTINCT user_id) over trailing 7 days WHERE event_name IN qualifying_events" .
 <https://acme.example/knowledge/metrics/weekly-active-users> <https://w3id.org/lokf/measures> <https://acme.example/knowledge/glossary/active-user> .
@@ -73,6 +79,8 @@
 <https://acme.example/knowledge/metrics/weekly-active-users> <https://w3id.org/lokf/verified> _:c14n11 .
 <https://acme.example/knowledge/metrics/weekly-active-users> <https://w3id.org/lokf/verified> _:c14n15 .
 <https://acme.example/knowledge/playbooks/data-freshness-incident> <http://purl.org/dc/terms/references> <https://acme.example/knowledge/metrics/weekly-active-users> .
+<https://acme.example/knowledge/playbooks/data-freshness-incident> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/metrics/weekly-active-users> .
+<https://acme.example/knowledge/playbooks/data-freshness-incident> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/playbooks/data-freshness-incident> <http://schema.org/about> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/playbooks/data-freshness-incident> <http://schema.org/dateModified> "2026-05-10T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/playbooks/data-freshness-incident> <http://schema.org/description> "Triage steps when the events pipeline lags its freshness SLA." .
@@ -88,6 +96,7 @@
 <https://acme.example/knowledge/references/skills/run-on-bq> <http://schema.org/name> "Run on BigQuery" .
 <https://acme.example/knowledge/references/skills/run-on-bq> <http://schema.org/text> "# Steps\n\n1. Bind the declared `parameters` into the computation as BigQuery named\n   parameters (`@week_end`); supply values only — never edit the SQL.\n2. Submit the job with `bq query --parameter` (or the BigQuery API) under the\n   caller's credentials.\n3. Return the receipt fields the contract declares: `job_id`, the\n   `executed_sql` BigQuery reports for that job, and the `result` rows." .
 <https://acme.example/knowledge/references/skills/run-on-bq> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/Reference> .
+<https://acme.example/knowledge/services/analytics-api> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/metrics/weekly-active-users> .
 <https://acme.example/knowledge/services/analytics-api> <http://schema.org/about> <https://acme.example/knowledge/metrics/weekly-active-users> .
 <https://acme.example/knowledge/services/analytics-api> <http://schema.org/dateModified> "2026-06-01T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/services/analytics-api> <http://schema.org/description> "REST API for querying aggregated product metrics." .
@@ -102,6 +111,7 @@
 <https://acme.example/knowledge/services/analytics-api> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://schema.org/WebAPI> .
 <https://acme.example/knowledge/services/analytics-api> <https://w3id.org/lokf/verified> _:c14n13 .
 <https://acme.example/knowledge/tables/user-events> <http://purl.org/dc/terms/isPartOf> <https://acme.example/knowledge/datasets/events> .
+<https://acme.example/knowledge/tables/user-events> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/datasets/events> .
 <https://acme.example/knowledge/tables/user-events> <http://schema.org/dateModified> "2026-06-28T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 <https://acme.example/knowledge/tables/user-events> <http://schema.org/description> "One row per product event emitted by a user." .
 <https://acme.example/knowledge/tables/user-events> <http://schema.org/keywords> "analytics" .
@@ -111,16 +121,15 @@
 <https://acme.example/knowledge/tables/user-events> <http://schema.org/url> "https://console.cloud.google.com/bigquery?p=acme&d=events&t=user_events"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 <https://acme.example/knowledge/tables/user-events> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/Table> .
 <https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n12 .
-<https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n4 .
-<https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n6 .
+<https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n5 .
+<https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n7 .
 <https://acme.example/knowledge/tables/user-events> <https://w3id.org/lokf/field> _:c14n9 .
 <https://acme.example/people/jsmith> <http://schema.org/email> "jsmith@acme.example" .
 <https://acme.example/people/jsmith> <http://schema.org/name> "Jordan Smith" .
 <https://acme.example/people/jsmith> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://schema.org/Person> .
-_:c14n0 <http://www.w3.org/ns/prov#endedAtTime> "2026-03-01T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-_:c14n0 <http://www.w3.org/ns/prov#wasAssociatedWith> "reference_agent/gemini-2.5-pro" .
-_:c14n1 <http://www.w3.org/ns/prov#endedAtTime> "2026-06-30T12:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-_:c14n1 <http://www.w3.org/ns/prov#wasAssociatedWith> "human:jsmith@acme" .
+_:c14n0 <http://schema.org/url> "https://acme.example/knowledge/references/attesters/sql_equality.py"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
+_:c14n1 <http://www.w3.org/ns/prov#endedAtTime> "2026-03-01T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+_:c14n1 <http://www.w3.org/ns/prov#wasAssociatedWith> "reference_agent/gemini-2.5-pro" .
 _:c14n10 <http://www.w3.org/ns/dcat#endDate> "2026-06-30T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 _:c14n10 <http://www.w3.org/ns/dcat#startDate> "2026-06-01T00:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 _:c14n11 <http://www.w3.org/ns/prov#endedAtTime> "2026-07-02T02:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
@@ -130,30 +139,31 @@ _:c14n12 <http://schema.org/name> "user_id" .
 _:c14n12 <https://w3id.org/lokf/datatype> "string" .
 _:c14n13 <http://www.w3.org/ns/prov#endedAtTime> "2026-06-02T04:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 _:c14n13 <http://www.w3.org/ns/prov#wasAssociatedWith> "process:api-contract-tests" .
-_:c14n14 <http://schema.org/url> "references/attesters/sql_equality.py"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
+_:c14n14 <http://schema.org/url> "https://acme.example/knowledge/references/skills/run-on-bq.md"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
+_:c14n14 <https://w3id.org/lokf/receipt> "executed_sql" .
+_:c14n14 <https://w3id.org/lokf/receipt> "job_id" .
+_:c14n14 <https://w3id.org/lokf/receipt> "result" .
 _:c14n15 <http://www.w3.org/ns/prov#endedAtTime> "2026-07-01T16:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 _:c14n15 <http://www.w3.org/ns/prov#wasAssociatedWith> "human:kliu@acme" .
 _:c14n16 <http://schema.org/url> "https://looker.acme.example/looks/wau-staging"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 _:c14n16 <http://www.w3.org/ns/prov#wasAssociatedWith> "human:jsmith@acme" .
 _:c14n16 <https://w3id.org/lokf/reason> "a staging copy of the WAU Look, rebuilt nightly from sampled data" .
-_:c14n2 <http://schema.org/name> "week_end" .
-_:c14n2 <http://schema.org/valueRequired> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
-_:c14n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/DateParameter> .
-_:c14n3 <http://www.w3.org/ns/prov#endedAtTime> "2026-06-28T14:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-_:c14n3 <http://www.w3.org/ns/prov#wasAssociatedWith> "reference_agent/gemini-2.5-pro" .
-_:c14n4 <http://schema.org/description> "The type of event (e.g. page_view, purchase)." .
-_:c14n4 <http://schema.org/name> "event_name" .
-_:c14n4 <https://w3id.org/lokf/datatype> "string" .
-_:c14n5 <http://www.w3.org/ns/prov#endedAtTime> "2026-07-02T02:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-_:c14n5 <http://www.w3.org/ns/prov#wasAssociatedWith> "process:metrics-nightly" .
-_:c14n6 <http://schema.org/description> "Globally unique event identifier." .
-_:c14n6 <http://schema.org/name> "event_id" .
-_:c14n6 <https://w3id.org/lokf/datatype> "string" .
-_:c14n6 <https://w3id.org/lokf/isKey> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
-_:c14n7 <http://schema.org/url> "references/skills/run-on-bq.md"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
-_:c14n7 <https://w3id.org/lokf/receipt> "executed_sql" .
-_:c14n7 <https://w3id.org/lokf/receipt> "job_id" .
-_:c14n7 <https://w3id.org/lokf/receipt> "result" .
+_:c14n2 <http://www.w3.org/ns/prov#endedAtTime> "2026-06-30T12:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+_:c14n2 <http://www.w3.org/ns/prov#wasAssociatedWith> "human:jsmith@acme" .
+_:c14n3 <http://schema.org/name> "week_end" .
+_:c14n3 <http://schema.org/valueRequired> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
+_:c14n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/lokf/DateParameter> .
+_:c14n4 <http://www.w3.org/ns/prov#endedAtTime> "2026-06-28T14:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+_:c14n4 <http://www.w3.org/ns/prov#wasAssociatedWith> "reference_agent/gemini-2.5-pro" .
+_:c14n5 <http://schema.org/description> "The type of event (e.g. page_view, purchase)." .
+_:c14n5 <http://schema.org/name> "event_name" .
+_:c14n5 <https://w3id.org/lokf/datatype> "string" .
+_:c14n6 <http://www.w3.org/ns/prov#endedAtTime> "2026-07-02T02:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+_:c14n6 <http://www.w3.org/ns/prov#wasAssociatedWith> "process:metrics-nightly" .
+_:c14n7 <http://schema.org/description> "Globally unique event identifier." .
+_:c14n7 <http://schema.org/name> "event_id" .
+_:c14n7 <https://w3id.org/lokf/datatype> "string" .
+_:c14n7 <https://w3id.org/lokf/isKey> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
 _:c14n8 <http://www.w3.org/ns/prov#endedAtTime> "2026-07-01T09:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
 _:c14n8 <http://www.w3.org/ns/prov#wasAssociatedWith> "human:jsmith@acme" .
 _:c14n9 <http://schema.org/description> "When the event occurred." .

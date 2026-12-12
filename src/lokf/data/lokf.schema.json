@@ -40,7 +40,7 @@
         },
         "AttestedComputation": {
             "additionalProperties": false,
-            "description": "A sanctioned, immutable recipe for computing a value (OKF v0.2 \u00a710), carried as its own concept type. The frontmatter is the contract: the agent may only bind the declared `parameters`, the `executor` runs the bound computation and returns a receipt, and the `attester` deterministically compares what actually ran against this recipe. The computation text lives in the body's `# Computation` fenced block or in the file named by `computation`. Semantically a prov:Plan with an attestation contract layered on.",
+            "description": "A sanctioned, immutable recipe for computing a value (OKF v0.3 \u00a710), carried as its own concept type. The frontmatter is the contract: the agent may only bind the declared `parameters`, the `executor` runs the bound computation and returns a receipt, and the `attester` deterministically compares what actually ran against this recipe. The computation text lives in the body's `# Computation` fenced block or in the file named by `computation`. Semantically a prov:Plan with an attestation contract layered on.",
             "properties": {
                 "about": {
                     "description": "The subject matter this concept is about.",
@@ -330,7 +330,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "runtime": {
                     "description": "REQUIRED on an Attested Computation. How to run the computation (bigquery | postgres | dbt | python | Looker | ...); defines what `parameters` mean and how the executor and attester interpret the contract.",
@@ -385,6 +385,13 @@
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
                 },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
                     "items": {
@@ -437,7 +444,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -464,7 +471,7 @@
         },
         "Attester": {
             "additionalProperties": false,
-            "description": "The deterministic, non-LLM check for an Attested Computation (OKF v0.2 \u00a710.2): `resource` names code that takes a run's receipt and returns a verdict, run consumer-side. Honestly lokf-minted.",
+            "description": "The deterministic, non-LLM check for an Attested Computation (OKF v0.3 \u00a710.2): `resource` names code that takes a run's receipt and returns a verdict, run consumer-side. Honestly lokf-minted.",
             "properties": {
                 "resource": {
                     "description": "Path or URL to the deterministic verdict code.",
@@ -982,7 +989,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -1032,6 +1039,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -1085,7 +1099,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -1110,7 +1124,7 @@
             "type": "object"
         },
         "ConceptStatus": {
-            "description": "Lifecycle status of a concept (OKF v0.2 \u00a75.4). Absent means stable. Each value maps to a real IRI in the ADMS status controlled vocabulary (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for adms:status). On the flat-context path the value serializes as a text literal \u2014 sanctioned usage of schema:creativeWorkStatus, which is deliberately text-valued; the IRIs surface on the LinkML RDF/OWL path.",
+            "description": "Lifecycle status of a concept (OKF v0.3 \u00a75.4). Absent means stable. Each value maps to a real IRI in the ADMS status controlled vocabulary (http://purl.org/adms/status/, the vocabulary DCAT-AP mandates for adms:status). On the flat-context path the value serializes as a text literal \u2014 sanctioned usage of schema:creativeWorkStatus, which is deliberately text-valued; the IRIs surface on the LinkML RDF/OWL path.",
             "enum": [
                 "draft",
                 "stable",
@@ -1392,7 +1406,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -1442,6 +1456,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -1495,7 +1516,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -1838,7 +1859,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -1888,6 +1909,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -1941,7 +1969,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -1971,7 +1999,7 @@
             "properties": {
                 "by": {
                     "description": "The actor who decided to leave it out, as an OKF \u00a77 actor string (`human:<id>`, `process:<id>`, `<producer>/<version>`).",
-                    "pattern": "^(human|process):\\S+$|^[^\\s/]+/[^\\s/]+$",
+                    "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": [
                         "string",
                         "null"
@@ -1995,7 +2023,7 @@
         },
         "Executor": {
             "additionalProperties": false,
-            "description": "How an Attested Computation is run (OKF v0.2 \u00a710.2): `resource` names run instructions or code a runner follows; `receipt` declares the field names a run must return \u2014 the evidence surface the attester inspects. No established vocabulary has an execution-interface class, so the IRI is honestly lokf-minted; schema:EntryPoint (an invocation specification) is the nearest real term.",
+            "description": "How an Attested Computation is run (OKF v0.3 \u00a710.2): `resource` names run instructions or code a runner follows; `receipt` declares the field names a run must return \u2014 the evidence surface the attester inspects. No established vocabulary has an execution-interface class, so the IRI is honestly lokf-minted; schema:EntryPoint (an invocation specification) is the nearest real term.",
             "properties": {
                 "receipt": {
                     "description": "The field names a run must return (e.g. job_id, executed_sql, result) \u2014 the evidence the attester inspects. Receipts themselves are runtime artifacts, never stored in the bundle. Minted in lokf: no established vocabulary describes a receipt-shape declaration.",
@@ -2271,7 +2299,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -2321,6 +2349,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -2374,7 +2409,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -2470,7 +2505,7 @@
         },
         "Generation": {
             "additionalProperties": false,
-            "description": "How and when the current content was produced (OKF v0.2 `generated`, \u00a75.2). Modeled as the PROV activity that generated the concept, so \"who wrote this, when\" is a one-hop join from the concept via prov:wasGeneratedBy, with both slots keeping PROV's activity-side semantics (prov:wasAssociatedWith, prov:endedAtTime) \u2014 domain/range correct with no reasoner or subproperty entailment required.",
+            "description": "How and when the current content was produced (OKF v0.3 `generated`, \u00a75.2). Modeled as the PROV activity that generated the concept, so \"who wrote this, when\" is a one-hop join from the concept via prov:wasGeneratedBy, with both slots keeping PROV's activity-side semantics (prov:wasAssociatedWith, prov:endedAtTime) \u2014 domain/range correct with no reasoner or subproperty entailment required.",
             "properties": {
                 "at": {
                     "description": "ISO 8601 datetime at which the event completed.",
@@ -2481,8 +2516,8 @@
                     ]
                 },
                 "by": {
-                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
-                    "pattern": "^(human|process):\\S+$|^[^\\s/]+/[^\\s/]+$",
+                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>` or `<scheme>:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
+                    "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": "string"
                 },
                 "revision": {
@@ -2766,7 +2801,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -2816,6 +2851,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -2869,7 +2911,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -2992,21 +3034,21 @@
                     ]
                 },
                 "license": {
-                    "description": "The license under which the concept or bundle is offered.",
+                    "description": "SPDX expression or bundle license path. LOKF also accepts a license IRI.",
                     "type": [
                         "string",
                         "null"
                     ]
                 },
                 "lokf_version": {
-                    "description": "The LOKF version the bundle targets (e.g. \"0.2\").",
+                    "description": "The LOKF profile version targeted by the bundle.",
                     "type": [
                         "string",
                         "null"
                     ]
                 },
                 "okf_version": {
-                    "description": "The OKF version the bundle remains compatible with (e.g. \"0.2\").",
+                    "description": "The OKF version targeted by the bundle.",
                     "type": [
                         "string",
                         "null"
@@ -3307,7 +3349,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -3357,6 +3399,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -3417,7 +3466,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -3709,7 +3758,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -3759,6 +3808,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -3812,7 +3868,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -3838,45 +3894,40 @@
         },
         "Parameter": {
             "additionalProperties": false,
-            "description": "A typed, named hole in an Attested Computation that the agent may fill (OKF v0.2 \u00a710.2). Binding semantics (SQL bind variable, dbt var, Python argument) follow the concept's `runtime`. The `type` key deliberately shares the global JSON-LD @type alias \u2014 see the attribute comment for the exact triple that results.",
+            "description": "A typed, named hole in an Attested Computation that the agent may fill (OKF v0.3 \u00a710.2). Binding semantics (SQL bind variable, dbt var, Python argument) follow the concept's `runtime`. The `type` key deliberately shares the global JSON-LD @type alias \u2014 see the attribute comment for the exact triple that results.",
             "properties": {
                 "name": {
                     "description": "The parameter's name, as the runtime addresses it.",
                     "type": "string"
                 },
                 "required": {
-                    "description": "Whether a value for the parameter must be supplied.",
+                    "description": "Whether a value for the parameter must be supplied. Defaults to false.",
                     "type": [
                         "boolean",
                         "null"
                     ]
                 },
                 "type": {
-                    "anyOf": [
-                        {
-                            "$ref": "#/$defs/ParameterType"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The parameter's datatype, written with the authoring key `type` verbatim and drawn from ParameterType."
+                    "description": "The parameter's datatype, written with the authoring key `type` verbatim. ParameterType names common RDF mappings. Runtimes may define additional names.",
+                    "type": "string"
                 }
             },
             "required": [
-                "name"
+                "name",
+                "type"
             ],
             "title": "Parameter",
             "type": "object"
         },
         "ParameterType": {
-            "description": "Datatypes for Attested Computation parameters. The permissible values mirror FieldType's authoring surface exactly (one datatype vocabulary for authors), but the meanings deliberately diverge: ParameterType values are written under the `type` key, whose flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS rather than an XSD datatype \u2014 `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a class of literals), while `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value space is carried as an annotation and asserted in the generated ontology, where every Parameter-kind class is declared a subclass of lokf:Parameter.",
+            "description": "Common datatypes for Attested Computation parameters. ParameterType values are written under the `type` key, whose flat-context alias is @type, so each value means a designed lokf Parameter-kind CLASS rather than an XSD datatype \u2014 `_:p rdf:type xsd:integer` would falsely type a non-literal node with a datatype (a class of literals), while `_:p rdf:type lokf:IntegerParameter` is true and OWL-DL-safe. Each value's XSD value space is carried as an annotation and asserted in the generated ontology, where every Parameter-kind class is declared a subclass of lokf:Parameter.",
             "enum": [
                 "string",
                 "integer",
                 "number",
                 "boolean",
                 "date",
+                "timestamp",
                 "datetime",
                 "time",
                 "uri",
@@ -4153,7 +4204,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -4203,6 +4254,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -4256,7 +4314,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -4533,7 +4591,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -4583,6 +4641,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -4636,7 +4701,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -4913,7 +4978,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -4963,6 +5028,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -5016,7 +5088,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -5293,7 +5365,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -5343,6 +5415,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -5396,7 +5475,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -5433,8 +5512,8 @@
                     ]
                 },
                 "by": {
-                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
-                    "pattern": "^(human|process):\\S+$|^[^\\s/]+/[^\\s/]+$",
+                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>` or `<scheme>:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
+                    "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": "string"
                 },
                 "reason": {
@@ -5509,7 +5588,7 @@
         },
         "Revision": {
             "additionalProperties": false,
-            "description": "The latest in-place edit of the content, for a producer that keeps `generated` as the production event: who changed it last, and when. One mapping, never a list; a later edit overwrites it. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.",
+            "description": "The latest in-place edit of the content, identifying who changed it and when. One mapping, never a list; a later edit overwrites it. PROV has no class for it, so the class IRI is lokf-minted and the generated ontology declares it a subclass of prov:Activity.",
             "properties": {
                 "at": {
                     "description": "ISO 8601 datetime at which the event completed.",
@@ -5520,8 +5599,8 @@
                     ]
                 },
                 "by": {
-                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
-                    "pattern": "^(human|process):\\S+$|^[^\\s/]+/[^\\s/]+$",
+                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>` or `<scheme>:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
+                    "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": "string"
                 },
                 "revision": {
@@ -5818,7 +5897,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "roleName": {
                     "description": "The name/title of the role held (e.g. a job title).",
@@ -5883,6 +5962,13 @@
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
                 },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
                     "items": {
@@ -5935,7 +6021,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -6237,7 +6323,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -6287,6 +6373,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -6340,7 +6433,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -6366,10 +6459,10 @@
         },
         "Source": {
             "additionalProperties": false,
-            "description": "A material a concept derives from (OKF v0.2 \u00a75.1) \u2014 a pointer (`resource`) plus objective per-source credibility signals (`author`, `usage_count`, `last_modified`) from which consumers infer trust; OKF stores signals, never a score. Markdown footnotes whose label equals `id` attribute individual claims to this entry. Supersedes Citation.",
+            "description": "A material a concept derives from (OKF v0.3 \u00a75.1) \u2014 a pointer (`resource`) plus objective per-source credibility signals (`author`, `usage_count`, `last_modified`) from which consumers infer trust; OKF stores signals, never a score. Markdown footnotes whose label equals `id` attribute individual claims to this entry. Supersedes Citation.",
             "properties": {
                 "author": {
-                    "description": "Who or what produced the source, as an actor string (e.g. `team:analytics`, `human:jsmith@acme`, `ga4-docs/v2`) \u2014 an authority signal carried as a plain literal, not an inlined Agent object. Deliberately looser than `by`: source authorship is commonly a team or an org, so any `<prefix>:<id>` is admitted, where `by` stays confined to the \u00a77 provenance actors the trust tiers read.",
+                    "description": "Who or what produced the source, as an actor string (e.g. `team:analytics`, `human:jsmith@acme`, `ga4-docs/v2`) \u2014 an authority signal carried as a plain literal, not an inlined Agent object. Event actors and source authors use the same OKF \u00a77 convention.",
                     "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": [
                         "string",
@@ -6707,7 +6800,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -6757,6 +6850,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -6810,7 +6910,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -7087,7 +7187,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The latest in-place edit of the content, as `{by, at}`, kept apart from `generated`, which then stays the production event and is never rewritten. A single mapping; a later edit overwrites it. The last meaningful change a consumer reads is the later of `revised.at` and `generated.at`, so a bundle that restamps `generated.at` on each edit instead, as 0.8.0 bundles do, reads as before."
+                    "description": "The latest in-place edit. Consumers of older LOKF bundles take the later of revised.at and generated.at as the last meaningful change. Producers targeting OKF 0.3 also advance generated.at when content changes."
                 },
                 "sameAs": {
                     "description": "An IRI asserting this concept is the same entity as another.",
@@ -7137,6 +7237,13 @@
                         }
                     ],
                     "description": "Lifecycle status of the concept: draft | stable | deprecated. Absent means stable. Advisory, never access control."
+                },
+                "superseded_by": {
+                    "description": "OKF v0.3 path to the single successor of a deprecated concept. Resolve it from the containing file, or from the bundle root with a leading slash. The replacement applies only when status is deprecated.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "tags": {
                     "description": "Short cross-cutting keywords for categorization.",
@@ -7190,7 +7297,7 @@
                     "description": "The `{ from, to }` date range framing every `usage_count`. Attached both to Concept (the shared window, sibling of `sources`) and to Source (a per-entry override)."
                 },
                 "verified": {
-                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Trust tiers derive from the actors: absent = unverified; only non-human actors = machine-confirmed; any `human:<id>` actor = human-reviewed.",
+                    "description": "Verification events confirming the content against its sources or resource. Independent of `generated`: who wrote a concept need not be who confirmed it. Only dated checks at or after the last meaningful edit contribute to trust. A current human check confers human-reviewed, other current checks confer machine-confirmed, and no current checks means unverified.",
                     "items": {
                         "$ref": "#/$defs/Verification"
                     },
@@ -7216,7 +7323,7 @@
         },
         "UsageWindow": {
             "additionalProperties": false,
-            "description": "The `{ from, to }` date range framing every `usage_count` signal (OKF v0.2 \u00a75.1). Written once as a sibling of `sources`; a single Source entry MAY carry its own override.",
+            "description": "The `{ from, to }` date range framing every `usage_count` signal (OKF v0.3 \u00a75.1). Written once as a sibling of `sources`; a single Source entry MAY carry its own override.",
             "properties": {
                 "from": {
                     "description": "Start (inclusive) of a usage window, an ISO 8601 datetime. A bare YYYY-MM-DD is read as that day at 00:00:00Z.",
@@ -7240,19 +7347,16 @@
         },
         "Verification": {
             "additionalProperties": false,
-            "description": "One verification event (OKF v0.2 `verified`, \u00a75.2): an actor confirmed the content against its sources or resource at a time. Independent checks accumulate as separate events; trust tiers (unverified / machine-confirmed / human-reviewed) are derived from the actors, never stored. PROV has no Verification class, so the class IRI is honestly lokf-minted; the generated ontology declares it a subclass of prov:Activity.",
+            "description": "One verification event (OKF v0.3 `verified`, \u00a75.2): an actor confirmed the content against its sources or resource at a time. Independent checks accumulate as separate events. Trust tiers (unverified / machine-confirmed / human-reviewed) are derived from current events, never stored. PROV has no Verification class, so the class IRI is honestly lokf-minted; the generated ontology declares it a subclass of prov:Activity.",
             "properties": {
                 "at": {
                     "description": "ISO 8601 datetime at which the event completed.",
                     "format": "date-time",
-                    "type": [
-                        "string",
-                        "null"
-                    ]
+                    "type": "string"
                 },
                 "by": {
-                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>`, `human:<id>`, `process:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
-                    "pattern": "^(human|process):\\S+$|^[^\\s/]+/[^\\s/]+$",
+                    "description": "The actor that performed the event, as a plain OKF \u00a77 actor string (`<producer>/<version>` or `<scheme>:<id>`) \u2014 a literal, never an IRI. Trust tiers derive from the `human:` prefix via string inspection (SPARQL STRSTARTS). Required on a generation, revision, verification or refutation event, optional on an exclusion.",
+                    "pattern": "^[^\\s:/]+:\\S+$|^[^\\s/]+/[^\\s/]+$",
                     "type": "string"
                 },
                 "revision": {
@@ -7264,7 +7368,8 @@
                 }
             },
             "required": [
-                "by"
+                "by",
+                "at"
             ],
             "title": "Verification",
             "type": "object"
@@ -7357,21 +7462,21 @@
             ]
         },
         "license": {
-            "description": "The license under which the concept or bundle is offered.",
+            "description": "SPDX expression or bundle license path. LOKF also accepts a license IRI.",
             "type": [
                 "string",
                 "null"
             ]
         },
         "lokf_version": {
-            "description": "The LOKF version the bundle targets (e.g. \"0.2\").",
+            "description": "The LOKF profile version targeted by the bundle.",
             "type": [
                 "string",
                 "null"
             ]
         },
         "okf_version": {
-            "description": "The OKF version the bundle remains compatible with (e.g. \"0.2\").",
+            "description": "The OKF version targeted by the bundle.",
             "type": [
                 "string",
                 "null"

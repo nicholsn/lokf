@@ -129,7 +129,7 @@ def test_template_handles_real_authoring(tmp_path):
     relative relation targets, and literal-path ids."""
     root = scaffold.new("kb", path=tmp_path)
     cfg = (root / "src/content.config.ts").read_text()
-    assert "'!**/index.md'" in cfg and "'!**/log.md'" in cfg  # reserved at any depth
+    assert "pattern: conceptPaths" in cfg  # the toolkit discovers typed concept files
     assert "generateId" in cfg                                # literal-path ids, no slugify
     astro = (root / "astro.config.mjs").read_text()
     assert "remarkLokfLinks" in astro                         # .md cross-links -> routes
@@ -173,17 +173,13 @@ def test_scaffolded_skills_point_at_a_path_that_exists(tmp_path):
 
 
 def test_scaffolded_readme_names_every_base_iri_holder(tmp_path):
-    """The publish step must name all four files that hold the base IRI.
-
-    Naming only two leaves `BASE_IRI` and the starter concept's cross-reference
-    on `example.org`, which fails silently.
+    """The publish step must name every file that holds the base IRI.
     """
     root = scaffold.new("kb", path=tmp_path)
     readme = (root / "README.md").read_text()
     for held_in in [
         "knowledge/index.md",
         "astro.config.mjs",
-        "src/lib/lokf.ts",
         "knowledge/metrics/weekly-active-users.md",
     ]:
         assert held_in in readme, held_in

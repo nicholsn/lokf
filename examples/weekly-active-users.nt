@@ -6,6 +6,9 @@
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <http://schema.org/name> "WAU Look (production dashboard)" .
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <http://schema.org/url> "https://looker.acme.example/looks/wau"^^<http://www.w3.org/2001/XMLSchema#anyURI> .
 <https://acme.example/knowledge/metrics/weekly-active-users#wau-look> <https://w3id.org/lokf/usageCount> "3200"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/computations/weekly-active-users-count> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/glossary/active-user> .
+<https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/relation> <https://acme.example/knowledge/tables/user-events> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/computations/weekly-active-users-count> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://purl.org/dc/terms/requires> <https://acme.example/knowledge/glossary/active-user> .
 <https://acme.example/knowledge/metrics/weekly-active-users> <http://schema.org/author> <https://acme.example/people/jsmith> .
