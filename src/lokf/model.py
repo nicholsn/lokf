@@ -73,6 +73,7 @@ class Bundle:
     root: pathlib.Path
     meta: dict
     concepts: list[Concept]
+    origin: pathlib.Path | None = None  # Logical directory of a privately staged bundle.
 
     @property
     def base_iri(self) -> str:
@@ -83,7 +84,7 @@ class Bundle:
     @property
     def projection_base(self) -> str:
         """Namespace used for RDF ids when a plain OKF bundle omits base_iri."""
-        return self.base_iri or self.root.resolve().as_uri().rstrip("/") + "/"
+        return self.base_iri or (self.origin or self.root.resolve()).as_uri().rstrip("/") + "/"
 
     def resolve(self, ref: str) -> str:
         """Resolve a Concept ID or IRI to an absolute Concept IRI."""
