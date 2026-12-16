@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf validate --check-excerpts` matches an excerpt as written before it
+  skips editorial notes, and skips only a note that stands alone, so an
+  excerpt can quote link text and a wrong link text is caught.
+
 ## [0.12.0] — 2026-12-12
 
 ### Added
