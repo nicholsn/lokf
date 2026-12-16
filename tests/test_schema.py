@@ -737,6 +737,88 @@ def test_a_slot_named_like_a_prefix_keeps_source_ids_in_its_namespace(tmp_path):
     assert set(graph.objects(None, identifier)) == {Literal("schema:Other")}
 
 
+
+def test_a_slot_named_like_a_prefix_reads_a_snapshot_document_by_either_spelling(tmp_path):
+    """The graph subject of `id: schema:Place` reads the same snapshot
+    document as the CURIE."""
+    pytest.importorskip("linkml")
+    from lokf.snapshots import SnapshotReader, capture_snapshot
+
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    (tmp_path / "pyproject.toml").write_text(f'[tool.lokf]\nschema = "{schema.as_posix()}"\n')
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "index.md").write_text("---\nbase_iri: https://example.org/kb/\ntitle: KB\n---\n")
+    (kb / "place.md").write_text("---\ntype: Extension\nid: schema:Place\ntitle: A place\n---\nBody\n")
+    store = tmp_path / "store.sqlite"
+    capture_snapshot(kb, store)
+    reader = SnapshotReader(store)
+    rows = reader.federated_sparql('SELECT ?s WHERE { GRAPH ?g { ?s schema:name "A place" } }')["rows"]
+    assert rows == [{"s": "http://schema.org/Place"}]
+    assert (reader.read_document(iri=rows[0]["s"])["path"]
+            == reader.read_document(iri="schema:Place")["path"] == "place.md")
+
+
+def test_a_slot_named_like_a_prefix_finds_an_excerpt_conflict_across_spellings(tmp_path):
+    """`schema:Book` and its full IRI name one source node, so two excerpts
+    for it fail strict validation."""
+    pytest.importorskip("linkml")
+    from lokf.validation import validate_bundle
+
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    (tmp_path / "index.md").write_text("---\nbase_iri: https://example.org/kb/\ntitle: KB\n---\n")
+    for name, ref in (("a", "schema:Book"), ("b", "http://schema.org/Book")):
+        source = {"id": ref, "resource": "https://example.org/book", "excerpt": f"passage {name}"}
+        (tmp_path / f"{name}.md").write_text(
+            "---\n" + yaml.safe_dump({"type": "Extension", "title": name, "sources": [source]}) + "---\n")
+    report = validate_bundle(tmp_path, schema=schema, strict=True).as_dict()
+    assert report["outcome"] == "invalid" and report["checks"]["excerpt_conflicts"] == "failed"
+    assert [d["code"] for d in report["diagnostics"]] == ["excerpt.conflict"]
+
+
+def test_a_slot_named_like_a_prefix_keeps_the_authored_source_id_in_concepts_jsonld(tmp_path):
+    """The export writes a `schema:` source id in full and keeps the CURIE
+    for the footnote, so the Markdown read back cites the same id."""
+    pytest.importorskip("linkml")
+    import json
+
+    from typer.testing import CliRunner
+
+    from lokf.cli import app
+    from lokf.parse import parse_concept_text
+    from lokf.registry import Registry, entry_for_bundle
+    from lokf.registry_mcp import RegistryTools
+    from lokf.store import GraphStore
+
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    base = "https://example.org/kb/"
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "index.md").write_text(f"---\nbase_iri: {base}\ntitle: KB\n---\n")
+    (kb / "ext.md").write_text(
+        "---\ntype: Extension\ntitle: An extension\nsources:\n"
+        "  - id: schema:Book\n    resource: https://example.org/book\n---\nA claim.[^schema:Book]\n")
+    out = tmp_path / "site"
+    result = CliRunner().invoke(app, ["export", str(kb), "-d", str(out), "--schema", str(schema)])
+    assert result.exit_code == 0, result.output
+    exported = json.loads((out / "concepts.jsonld").read_text(encoding="utf-8"))
+    assert exported["@graph"][0]["sources"] == [
+        {"id": "http://schema.org/Book", "resource": "https://example.org/book", "footnote": "schema:Book"}]
+    reg = Registry(path=tmp_path / "lokf-registry.yaml", title="KB")
+    reg.add(entry_for_bundle(kb))
+    reg.repos[0].path = None
+    reg.repos[0].source_base = ""
+    reg.repos[0].distribution = {"concepts": str(out / "concepts.jsonld")}
+    tools = RegistryTools(reg, GraphStore.from_registry(reg))
+    try:
+        doc = tools.read_document(base + "ext")
+    finally:
+        tools.close()
+    assert doc["read_from"] == "concepts.jsonld", doc
+    parsed = parse_concept_text(doc["markdown"], doc["path"])
+    assert parsed["sources"] == [{"id": "schema:Book", "resource": "https://example.org/book"}]
+    assert "[^schema:Book]" in parsed["body"]
+
 def test_replacement_slot_and_enum(vocab):
     assert vocab.relation_slots["isReplacedBy"].uri == "http://purl.org/dc/terms/isReplacedBy"
     assert vocab.relation_types["isReplacedBy"].is_slot

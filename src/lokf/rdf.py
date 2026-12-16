@@ -92,6 +92,29 @@ def context_prefixes(context=None) -> dict[str, str]:
     return out
 
 
+def shadowed_prefixes(declared: dict[str, str] | None, context=None) -> dict[str, str]:
+    """The prefixes of *declared*, a schema's, that *context* no longer
+    defines: a domain slot named like a prefix (a ``schema`` slot) takes that
+    prefix's key, and JSON-LD then reads ``schema:Thing`` as an IRI with the
+    scheme ``schema``."""
+    defined = context_prefixes(context)
+    return {name: iri for name, iri in (declared or {}).items() if name not in defined}
+
+
+def projection_prefixes(context=None, declared: dict[str, str] | None = None) -> dict[str, str]:
+    """The prefixes an id expands under in the projection: those *context*
+    defines, and those of *declared* that a domain slot shadows in it."""
+    return {**shadowed_prefixes(declared, context), **context_prefixes(context)}
+
+
+def expand_shadowed(ref: str, shadowed: dict[str, str]) -> str:
+    """*ref* written in full when it is a CURIE whose prefix is in *shadowed*."""
+    prefix, sep, suffix = ref.partition(":")
+    if sep and prefix in shadowed and not suffix.startswith("//"):
+        return shadowed[prefix] + suffix
+    return ref
+
+
 def _names_node(ref: str, prefixes: dict[str, str]) -> bool:
     """Whether *ref* is a CURIE, blank node or absolute IRI, as JSON-LD reads it."""
     prefix, sep, suffix = ref.partition(":")
@@ -211,7 +234,8 @@ def _iri_keys(terms: dict) -> set[str]:
     return out
 
 
-def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=None) -> list[dict]:
+def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=None, *,
+                         authored: str | None = None) -> list[dict]:
     """Copies of *docs* with each CURIE in an IRI-valued field written in full
     when *context* no longer defines its prefix.
 
@@ -222,28 +246,26 @@ def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=Non
     ``@id``, such as ``sources[].id``, unless the context the node's type
     scopes redefines it: a ``Source``-typed entry's ``id`` is a literal
     identifier. A value in any other field, such as a title, stays as written.
+    With *authored*, a source entry whose ``id`` is rewritten keeps the id as
+    written under that key, as :func:`with_source_nodes` does.
     """
     if context is None:
         from lokf.schema import load_context
 
         context = load_context()
-    defined = context_prefixes(context)
-    shadowed = {name: iri for name, iri in declared.items() if name not in defined}
+    shadowed = shadowed_prefixes(declared, context)
     if not shadowed:
         return docs
     terms = _context_terms(context)
     keys = _iri_keys(terms)
     type_keys = {"@type"} | {term for term, value in terms.items() if value == "@type"}
 
-    def iri(value):
+    def iri(value, source=False):
         if isinstance(value, str):
-            prefix, sep, suffix = value.partition(":")
-            if sep and prefix in shadowed and not suffix.startswith("//"):
-                return shadowed[prefix] + suffix
-            return value
+            return expand_shadowed(value, shadowed)
         if isinstance(value, list):
-            return [iri(item) for item in value]
-        return node(value) if isinstance(value, dict) else value
+            return [iri(item, source) for item in value]
+        return node(value, source=source) if isinstance(value, dict) else value
 
     def node_keys(value: dict) -> set[str]:
         out = keys
@@ -255,15 +277,19 @@ def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=Non
                     out = (out - scoped.keys()) | _iri_keys(scoped)
         return out
 
-    def node(value):
+    def node(value, top=False, source=False):
         if isinstance(value, list):
-            return [node(item) for item in value]
+            return [node(item, source=source) for item in value]
         if not isinstance(value, dict):
             return value
         local = node_keys(value)
-        return {key: iri(item) if key in local else node(item) for key, item in value.items()}
+        out = {key: (iri if key in local else node)(item, source=top and key == "sources")
+               for key, item in value.items()}
+        if source and authored and out.get("id") != value.get("id"):
+            out[authored] = value["id"]
+        return out
 
-    return [node(doc) for doc in docs]
+    return [node(doc, top=True) for doc in docs]
 
 
 def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, authored=None) -> list[dict]:
@@ -272,7 +298,7 @@ def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, 
 
     vocab = vocabulary(schema)
     classes = set(vocab.classes)
-    docs = with_shadowed_curies(list(docs), vocab.prefixes, context)
+    docs = with_shadowed_curies(list(docs), vocab.prefixes, context, authored=authored)
     nodes = with_source_nodes(docs, base, context, authored=authored)
     return [_as_declared_type(_strip_context(doc), classes) for doc in nodes]
 

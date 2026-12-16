@@ -22,7 +22,7 @@ from lokf.model import Bundle, _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
 from lokf.resources import exclusion_findings, resource_findings, resource_root
-from lokf.schema import domain_schema, projection_schema, schema_context, schema_path
+from lokf.schema import domain_schema, projection_schema, schema_context, schema_path, vocabulary
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
 
 MAX_DIAGNOSTICS = 100
@@ -548,12 +548,12 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
         # Source ids expand under the projection's context; a schema with live
         # imports falls back to the published one rather than fetching here.
         if report.selected_schema is None or inputs is None:
-            source_context = schema_context(None)
+            source_context, declared = schema_context(None), vocabulary(None).prefixes
         else:
-            source_context = schema_context(inputs)
+            source_context, declared = schema_context(inputs), vocabulary(inputs).prefixes
         for current, findings in (
             ("exclusions", exclusion_findings(kb)),
-            ("excerpt_conflicts", excerpt_conflict_findings(kb, source_context)),
+            ("excerpt_conflicts", excerpt_conflict_findings(kb, source_context, declared)),
             ("events", event_diagnostics(kb)),
         ):
             if not report.open_okf:

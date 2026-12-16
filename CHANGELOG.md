@@ -16,8 +16,8 @@ with the 0.x caveat that a minor release may tighten validation.
 ### Fixed
 
 - A domain slot named like a prefix, such as a `schema` slot, no longer
-  breaks every CURIE that uses that prefix: the context, IRI-valued fields
-  and source ids write those CURIEs out in full, so `relatedTo:
+  breaks every CURIE that uses that prefix: the projection, snapshot lookups
+  and excerpt conflict checks write it out in full, so `relatedTo:
   [schema:Thing]` projects as `http://schema.org/Thing`.
 - `lokf validate --check-excerpts` matches an excerpt as written before it
   skips editorial notes, and skips only a note that stands alone, so an
