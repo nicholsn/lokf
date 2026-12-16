@@ -85,6 +85,51 @@ cases:
     excerpt: "the fox [a note that runs on for longer than forty characters allows] jumps"
     found: false
 
+  - id: editorial-note-beside-link-text-is-skipped
+    text: "the fox jumps over [the dog](https://example.org/dog)"
+    excerpt: "the fox [sic] jumps over [the dog](https://example.org/dog)"
+    found: true
+
+  - id: link-text-is-matched-as-written
+    text: "Adapted from the [Contributor Covenant](https://www.contributor-covenant.org/), version 2.1."
+    excerpt: "Adapted from the [Contributor Covenant](https://www.contributor-covenant.org/), version 2.1."
+    found: true
+
+  - id: wrong-link-text-is-caught
+    text: "[LinkML Community](https://linkml.io/), creators of LinkML."
+    excerpt: "[Wrong Name](https://linkml.io/), creators of"
+    found: false
+
+  - id: link-text-alone-is-matched-as-written
+    text: "See the [LinkML Community](https://linkml.io/) pages."
+    excerpt: "[LinkML Community]"
+    found: true
+
+  - id: reference-link-is-matched-as-written
+    text: "Read [the guide][guide] first."
+    excerpt: "Read [the guide][guide] first."
+    found: true
+
+  - id: index-is-matched-as-written
+    text: "lokf[build,shacl]>=0.10.0"
+    excerpt: "lokf[build,shacl]>=0.10.0"
+    found: true
+
+  - id: bracket-after-a-word-is-not-a-note
+    text: "args is the name"
+    excerpt: "args[0] is the name"
+    found: false
+
+  - id: wikilink-and-footnote-mark-are-matched-as-written
+    text: "See [[Home]] for the claim.[^1]"
+    excerpt: "See [[Home]] for the claim.[^1]"
+    found: true
+
+  - id: bracket-the-source-holds-is-matched-as-written
+    text: "The figure [updated in 2020] shows growth."
+    excerpt: "The figure [updated in 2020] shows growth."
+    found: true
+
   - id: second-span-missing
     text: "A first point. Some filler."
     excerpt: "A first point ... A third point."
