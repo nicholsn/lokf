@@ -18,6 +18,9 @@ with the 0.x caveat that a minor release may tighten validation.
 - `lokf validate --check-excerpts` matches an excerpt as written before it
   skips editorial notes, and skips only a note that stands alone, so an
   excerpt can quote link text and a wrong link text is caught.
+- `lokf validate --shacl` no longer makes an optional slot with a
+  `minimum_cardinality` required. The shapes check the minimum only on a
+  list that has a value, as JSON Schema does.
 
 ## [0.12.0] — 2026-12-12
 
