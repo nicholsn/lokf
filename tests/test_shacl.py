@@ -157,6 +157,19 @@ def test_distribution_checksum_projection_validates_and_rejects_bad_fields(tmp_p
     assert not validate_graph(graph, shapes, BASE, bundle.by_iri())[0]
 
 
+@pytest.mark.parametrize(('extra', 'conforms'), [
+    ({}, True), ({'workarounds': ['Patch']}, True), ({'pair': ['a', 'b']}, True),
+    ({'pair': ['a']}, False), ({'products': []}, False)])
+def test_an_optional_list_with_a_minimum_may_be_left_out(tmp_path, extra, conforms):
+    """A cardinality bounds a list that is written, which may be left out; a
+    required list still needs a value."""
+    schema = ROOT / 'tests/fixtures/domain-vocabulary/bounds-an-optional-list.yaml'
+    b = make_bundle(tmp_path, advisory={'type': 'Advisory', 'title': 'Advisory',
+                                        'products': ['Example'], **extra})
+    ok, _, report = validate_graph(b.graph(schema=schema), build_shapes(schema), BASE, b.by_iri())
+    assert ok is conforms, report
+
+
 @pytest.mark.parametrize(('code', 'conforms'), [('AB', True), ('ab', False)])
 def test_a_pattern_on_an_iri_slot_is_left_to_json_schema(tmp_path, code, conforms):
     """The pattern on an IRI-valued slot names the CURIE, which the graph

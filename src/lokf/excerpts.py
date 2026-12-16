@@ -12,9 +12,12 @@ toolkit rather than by a reader. The cases of the grammar are a corpus,
   most two spans, found in source order inside one heading section. A line
   beginning ``#`` or ``##`` outside a fenced code block starts a section of a
   Markdown resource; any other file is one section.
-- ``[sic]``, a bracketed editorial note of at most forty characters, is
-  skipped; a longer one is matched as written, as is a Markdown resource's
-  own syntax: ``**no**`` is the passage, not ``no``.
+- An excerpt is first matched as written. Failing that, ``[sic]``, a
+  bracketed editorial note of at most forty characters that stands alone, is
+  skipped and the excerpt is matched again. Link text, a footnote mark, a
+  wikilink and an index such as ``a[0]`` are not notes, and a longer note is
+  matched as written, as is a Markdown resource's own syntax: ``**no**`` is
+  the passage, not ``no``.
 
 A URL is never fetched, as ``--check-resources`` never fetches one. A scope
 description, a directory or a pattern holds no text, so an excerpt on one is
@@ -33,7 +36,10 @@ from lokf.paths import legacy_paths
 from lokf.resources import _entries, checked_path, kind_of
 
 GAP = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
-NOTE = re.compile(r"\[[^\[\]\n]{1,40}\]")
+#: A note stands alone: no word character, ``[`` or ``]`` just before it
+#: (``a[0]``, ``[[x]]``, ``][ref]``), no ``^`` first inside it (``[^1]``), and
+#: no ``(``, ``[`` or ``:`` just after it (link text, a reference, a definition).
+NOTE = re.compile(r"(?<![\w\[\]])\[(?!\^)[^\[\]\n]{1,40}\](?![(\[:])")
 HEADING = re.compile(r"^#{1,2}\s")
 _SPACE = re.compile(r"\s+")
 MARKDOWN = frozenset({".md", ".mdx", ".markdown", ".mkd"})
@@ -46,10 +52,12 @@ def normalize(text: str) -> str:
     return _SPACE.sub(" ", text).strip().casefold()
 
 
-def spans(excerpt: str) -> list[str]:
-    """The excerpt's spans around its gaps, notes removed and normalized;
-    an empty span (a leading or trailing gap) is dropped."""
-    return [s for part in GAP.split(excerpt) if (s := normalize(NOTE.sub(" ", part)))]
+def spans(excerpt: str, skip_notes: bool = True) -> list[str]:
+    """The excerpt's spans around its gaps, normalized, with notes removed
+    unless *skip_notes* is false; an empty span (a leading or trailing gap)
+    is dropped."""
+    return [s for part in GAP.split(excerpt)
+            if (s := normalize(NOTE.sub(" ", part) if skip_notes else part))]
 
 
 def sections(text: str, markdown: bool) -> list[str]:
@@ -76,13 +84,23 @@ def sections(text: str, markdown: bool) -> list[str]:
 
 
 def find(excerpt: str, text: str, markdown: bool = True, where: str = "the resource") -> str | None:
-    """None when *excerpt* occurs in *text* under the grammar, else why not."""
-    parts = spans(excerpt)
+    """None when *excerpt* occurs in *text* under the grammar, else why not:
+    as written first, then with its notes skipped."""
+    whole = normalize(text)
+    written = spans(excerpt, skip_notes=False)
+    problem = _locate(written, text, whole, markdown, where)
+    if problem is None:
+        return None
+    skipped = spans(excerpt)
+    return problem if skipped == written else _locate(skipped, text, whole, markdown, where)
+
+
+def _locate(parts: list[str], text: str, whole: str, markdown: bool, where: str) -> str | None:
+    """None when the spans *parts* occur in *text* (normalized: *whole*)."""
     if not parts:
         return "is empty"
     if len(parts) > 2:
         return f"joins {len(parts)} spans; at most two, around one `...`"
-    whole = normalize(text)
     first = parts[0]
     if len(parts) == 1:
         return None if first in whole else f"is not in {where}"

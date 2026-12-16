@@ -23,6 +23,7 @@ def test_corpus(case):
 def test_corpus_names_each_reason():
     """A miss says why, in words a bundle's author can act on."""
     assert find('...', 'x') == 'is empty'
+    assert find('[sic]', 'x') == 'is empty'
     assert find('a ... b ... c', 'a b c') == 'joins 3 spans; at most two, around one `...`'
     assert find('nope', 'a b c', where="'doc.md'") == "is not in 'doc.md'"
     assert find('nope ... c', 'a b c') == 'starts with a span that is not in the resource'

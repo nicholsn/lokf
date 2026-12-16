@@ -81,6 +81,21 @@ def build_shapes(schema: str | Path, *, inputs: SchemaInputs | None = None) -> G
                 for predicate in (SH.datatype, SH.nodeKind, SH.maxCount):
                     graph.remove((prop, predicate, None))
                 graph.add((prop, SH.nodeKind, SH.IRI))
+            # A minimum or exact cardinality bounds a list an author writes,
+            # but the graph cannot tell an empty list from a missing one, so on
+            # an optional slot sh:minCount would make the slot required. Check
+            # the bound only where the slot has a value.
+            least = graph.value(prop, SH.minCount)
+            if least is not None and not slot.required and not slot.identifier:
+                graph.remove((prop, SH.minCount, None))
+                if least.value > 1:
+                    absent, bounded, head = BNode(), BNode(), BNode()
+                    graph.add((absent, SH.path, graph.value(prop, SH.path)))
+                    graph.add((absent, SH.maxCount, Literal(0)))
+                    graph.add((bounded, SH.path, graph.value(prop, SH.path)))
+                    graph.add((bounded, SH.minCount, least))
+                    Collection(graph, head, [absent, bounded])
+                    graph.add((shape, SH['or'], head))
             if slot.range in view.all_classes():
                 if not (slot.inlined or slot.inlined_as_list):
                     graph.remove((prop, SH.node, None))
