@@ -190,11 +190,64 @@ def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     return out
 
 
+def _iri_terms(context) -> set[str]:
+    """The terms a JSON-LD context types ``@id`` or ``@vocab``: those whose
+    string values JSON-LD reads as IRIs."""
+    out: set[str] = set()
+    for part in context if isinstance(context, list) else [context]:
+        part = part.get("@context", part) if isinstance(part, dict) else None
+        for term, value in part.items() if isinstance(part, dict) else ():
+            if isinstance(value, dict) and value.get("@type") in ("@id", "@vocab"):
+                out.add(term)
+    return out
+
+
+def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=None) -> list[dict]:
+    """Copies of *docs* with each CURIE in an IRI-valued field written in full
+    when *context* no longer defines its prefix.
+
+    A domain slot named like a prefix (a ``schema`` slot) takes that prefix's
+    key in the context, and JSON-LD then reads ``schema:Thing`` as an IRI with
+    the scheme ``schema``. *declared* holds the schema's prefixes; a value in a
+    field that is not IRI-valued, such as a title, stays as written.
+    """
+    if context is None:
+        from lokf.schema import load_context
+
+        context = load_context()
+    defined = context_prefixes(context)
+    shadowed = {name: iri for name, iri in declared.items() if name not in defined}
+    if not shadowed:
+        return docs
+    terms = _iri_terms(context)
+
+    def iri(value):
+        if isinstance(value, str):
+            prefix, sep, suffix = value.partition(":")
+            if sep and prefix in shadowed and not suffix.startswith("//"):
+                return shadowed[prefix] + suffix
+            return value
+        if isinstance(value, list):
+            return [iri(item) for item in value]
+        return node(value) if isinstance(value, dict) else value
+
+    def node(value):
+        if isinstance(value, list):
+            return [node(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        return {key: iri(item) if key in terms else node(item) for key, item in value.items()}
+
+    return [node(doc) for doc in docs]
+
+
 def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, authored=None) -> list[dict]:
     """Use the declared vocabulary and trusted context for exported concept nodes."""
     from lokf.schema import vocabulary
 
-    classes = set(vocabulary(schema).classes)
+    vocab = vocabulary(schema)
+    classes = set(vocab.classes)
+    docs = with_shadowed_curies(list(docs), vocab.prefixes, context)
     nodes = with_source_nodes(docs, base, context, authored=authored)
     return [_as_declared_type(_strip_context(doc), classes) for doc in nodes]
 

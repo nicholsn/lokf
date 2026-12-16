@@ -684,6 +684,32 @@ def test_a_slot_named_like_a_prefix_projects_lokf_terms(tmp_path):
     assert graph.value(node, URIRef("https://ex.org/schema/domain/schema")) is not None
 
 
+def test_a_slot_named_like_a_prefix_keeps_curie_values_in_its_namespace(tmp_path):
+    """A `schema:` CURIE in an IRI-valued field names the same resource in the
+    RDF projection as in the Cytoscape export; in a title it stays a string."""
+    pytest.importorskip("linkml")
+    from rdflib import Literal, URIRef
+
+    from lokf.export import to_cytoscape
+    from lokf.model import load_bundle
+    from lokf.schema import vocabulary
+
+    (tmp_path / "index.md").write_text("---\nbase_iri: https://example.org/kb/\ntitle: KB\n---\n")
+    (tmp_path / "ext.md").write_text(
+        "---\ntype: Extension\ntitle: schema:Thing\nschema: https://example.org/ext.json\n"
+        "relatedTo: [schema:Thing]\n---\nBody\n"
+    )
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    bundle = load_bundle(tmp_path)
+    graph = bundle.graph(schema=schema)
+    node = URIRef("https://example.org/kb/ext")
+    relation = URIRef("http://purl.org/dc/terms/relation")
+    cytoscape = to_cytoscape(bundle, vocabulary(schema))
+    targets = {e["data"]["target"] for e in cytoscape["external_edges"] if e["data"]["slot"] == "relatedTo"}
+    assert {str(o) for o in graph.objects(node, relation)} == targets == {"http://schema.org/Thing"}
+    assert graph.value(node, URIRef("http://schema.org/name")) == Literal("schema:Thing")
+
+
 def test_replacement_slot_and_enum(vocab):
     assert vocab.relation_slots["isReplacedBy"].uri == "http://purl.org/dc/terms/isReplacedBy"
     assert vocab.relation_types["isReplacedBy"].is_slot
