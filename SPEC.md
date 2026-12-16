@@ -711,9 +711,12 @@ quotes prose, and a dropped "not" matters where a dropped comma rarely does.
 spans, found in source order inside one heading section. A line beginning `#`
 or `##` outside a fenced code block starts a section of a Markdown resource;
 any other file is one section. The section rule also settles a passage that
-occurs twice. A bracketed editorial note of at most forty characters, such as
-`[sic]`, is skipped; a longer one is matched as written, as is a Markdown
-resource's own syntax: `**no**` is the passage, not `no`.
+occurs twice. An excerpt is first matched as written. Failing that, each
+bracketed editorial note of at most forty characters that stands alone, such
+as `[sic]`, is skipped and the excerpt is matched again. Link text, a footnote
+mark, a wikilink and an index such as `a[0]` are not notes, and a longer note
+is matched as written, as is a Markdown resource's own syntax: `**no**` is the
+passage, not `no`.
 
 A `resource` that is a URL is not fetched, and the verdict line counts the
 excerpts left unchecked. Local files over 16 MiB are also left unchecked,

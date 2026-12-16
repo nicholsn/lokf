@@ -68,11 +68,34 @@ def build_shapes(schema: str | Path, *, inputs: SchemaInputs | None = None) -> G
             if slot is None:
                 continue
             term = context.get(slot.name, {})
+            iri_valued = term == '@type' or (isinstance(term, dict)
+                                             and term.get('@type') in ('@id', '@vocab'))
+            # A pattern on an IRI-valued slot is written against the CURIE an
+            # author types, but the graph holds the expanded IRI, which never
+            # matches it. JSON Schema checks the pattern on the frontmatter.
+            if iri_valued:
+                graph.remove((prop, SH.pattern, None))
+                graph.remove((prop, SH.flags, None))
             if term == '@type':
                 graph.set((prop, SH.path, RDF.type))
                 for predicate in (SH.datatype, SH.nodeKind, SH.maxCount):
                     graph.remove((prop, predicate, None))
                 graph.add((prop, SH.nodeKind, SH.IRI))
+            # A minimum or exact cardinality bounds a list an author writes,
+            # but the graph cannot tell an empty list from a missing one, so on
+            # an optional slot sh:minCount would make the slot required. Check
+            # the bound only where the slot has a value.
+            least = graph.value(prop, SH.minCount)
+            if least is not None and not slot.required and not slot.identifier:
+                graph.remove((prop, SH.minCount, None))
+                if least.value > 1:
+                    absent, bounded, head = BNode(), BNode(), BNode()
+                    graph.add((absent, SH.path, graph.value(prop, SH.path)))
+                    graph.add((absent, SH.maxCount, Literal(0)))
+                    graph.add((bounded, SH.path, graph.value(prop, SH.path)))
+                    graph.add((bounded, SH.minCount, least))
+                    Collection(graph, head, [absent, bounded])
+                    graph.add((shape, SH['or'], head))
             if slot.range in view.all_classes():
                 if not (slot.inlined or slot.inlined_as_list):
                     graph.remove((prop, SH.node, None))
@@ -90,7 +113,7 @@ def build_shapes(schema: str | Path, *, inputs: SchemaInputs | None = None) -> G
                 enum = view.get_enum(slot.range)
                 values = []
                 for key, value in enum.permissible_values.items():
-                    if term == '@type' or (isinstance(term, dict) and term.get('@type') in ('@id', '@vocab')):
+                    if iri_valued:
                         iri = (view.expand_curie(value.meaning) if value.meaning
                                else context.get('@vocab', 'https://w3id.org/lokf/') + key)
                         values.append(URIRef(iri))

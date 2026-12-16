@@ -19,6 +19,15 @@ with the 0.x caveat that a minor release may tighten validation.
   breaks every CURIE that uses that prefix: the context, IRI-valued fields
   and source ids write those CURIEs out in full, so `relatedTo:
   [schema:Thing]` projects as `http://schema.org/Thing`.
+- `lokf validate --check-excerpts` matches an excerpt as written before it
+  skips editorial notes, and skips only a note that stands alone, so an
+  excerpt can quote link text and a wrong link text is caught.
+- `lokf validate --shacl` no longer makes an optional slot with a
+  `minimum_cardinality` required. The shapes check the minimum only on a
+  list that has a value, as JSON Schema does.
+- `lokf validate --shacl` no longer checks a reference slot's `pattern`
+  against the IRI the reference expands to. The pattern is written for the
+  CURIE an author types, which JSON Schema already checks.
 
 ## [0.12.0] — 2026-12-12
 

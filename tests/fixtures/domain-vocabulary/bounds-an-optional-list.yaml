@@ -1,0 +1,35 @@
+# A domain vocabulary with optional lists that, when written, hold at least one
+# item or exactly two, as a JSON schema writes minItems on an optional array,
+# beside a required list.
+id: https://ex.org/schema/domain-optional-list
+name: domain_optional_list
+imports:
+  - linkml:types
+  - ../../../lokf
+default_prefix: domain
+prefixes:
+  domain: https://ex.org/schema/domain/
+  linkml: https://w3id.org/linkml/
+classes:
+  Advisory:
+    is_a: Concept
+    slots:
+      - workarounds
+      - pair
+      - products
+slots:
+  workarounds:
+    range: string
+    multivalued: true
+    minimum_cardinality: 1
+    slot_uri: domain:workarounds
+  pair:
+    range: string
+    multivalued: true
+    exact_cardinality: 2
+    slot_uri: domain:pair
+  products:
+    range: string
+    multivalued: true
+    required: true
+    slot_uri: domain:products
