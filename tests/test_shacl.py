@@ -168,3 +168,14 @@ def test_an_optional_list_with_a_minimum_may_be_left_out(tmp_path, extra, confor
                                         'products': ['Example'], **extra})
     ok, _, report = validate_graph(b.graph(schema=schema), build_shapes(schema), BASE, b.by_iri())
     assert ok is conforms, report
+
+
+@pytest.mark.parametrize(('code', 'conforms'), [('AB', True), ('ab', False)])
+def test_a_pattern_on_an_iri_slot_is_left_to_json_schema(tmp_path, code, conforms):
+    """The pattern on an IRI-valued slot names the CURIE, which the graph
+    expands, so the shapes drop it; a text slot keeps its pattern."""
+    schema = ROOT / 'tests/fixtures/domain-vocabulary/patterns-an-iri-slot.yaml'
+    b = make_bundle(tmp_path, message={'type': 'Message', 'title': 'Message',
+                                       'member_field': 'field:452', 'code': code})
+    ok, _, report = validate_graph(b.graph(schema=schema), build_shapes(schema), BASE, b.by_iri())
+    assert ok is conforms, report

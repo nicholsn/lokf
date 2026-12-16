@@ -1,0 +1,30 @@
+# A domain vocabulary whose reference slot has a pattern written for the CURIE
+# an author types, as a message format's field references may, beside a text
+# slot with a pattern of its own.
+id: https://ex.org/schema/domain-iri-pattern
+name: domain_iri_pattern
+imports:
+  - linkml:types
+  - ../../../lokf
+default_prefix: domain
+prefixes:
+  domain: https://ex.org/schema/domain/
+  field: https://ex.org/field/
+  linkml: https://w3id.org/linkml/
+classes:
+  FixField:
+    is_a: Concept
+  Message:
+    is_a: Concept
+    slots:
+      - member_field
+      - code
+slots:
+  member_field:
+    range: FixField
+    pattern: '^field:[1-9][0-9]*$'
+    slot_uri: domain:member_field
+  code:
+    range: string
+    pattern: '^[A-Z]+$'
+    slot_uri: domain:code
