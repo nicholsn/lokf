@@ -16,9 +16,9 @@ with the 0.x caveat that a minor release may tighten validation.
 ### Fixed
 
 - A domain slot named like a prefix, such as a `schema` slot, no longer
-  breaks every CURIE that uses that prefix: the context and IRI-valued fields
-  write those CURIEs out in full, so `relatedTo: [schema:Thing]` projects as
-  `http://schema.org/Thing`.
+  breaks every CURIE that uses that prefix: the context, IRI-valued fields
+  and source ids write those CURIEs out in full, so `relatedTo:
+  [schema:Thing]` projects as `http://schema.org/Thing`.
 
 ## [0.12.0] — 2026-12-12
 

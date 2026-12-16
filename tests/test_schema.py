@@ -710,6 +710,33 @@ def test_a_slot_named_like_a_prefix_keeps_curie_values_in_its_namespace(tmp_path
     assert graph.value(node, URIRef("http://schema.org/name")) == Literal("schema:Thing")
 
 
+def test_a_slot_named_like_a_prefix_keeps_source_ids_in_its_namespace(tmp_path):
+    """A `schema:` source id names the node the published context gives it; a
+    Source-typed entry's id stays a literal identifier, as its scoped context
+    says."""
+    pytest.importorskip("linkml")
+    from rdflib import Literal, URIRef
+
+    from lokf.model import load_bundle
+
+    (tmp_path / "index.md").write_text("---\nbase_iri: https://example.org/kb/\ntitle: KB\n---\n")
+    (tmp_path / "ext.md").write_text(
+        "---\ntype: Extension\ntitle: An extension\nsources:\n"
+        "  - id: schema:Thing\n    resource: https://example.org/a\n"
+        "  - id: schema:Other\n    type: Source\n    resource: https://example.org/b\n---\nBody\n"
+    )
+    schema = FIXTURES / "domain-vocabulary" / "names-a-slot-like-a-prefix.yaml"
+    bundle = load_bundle(tmp_path)
+    graph = bundle.graph(schema=schema)
+    based_on = URIRef("http://schema.org/isBasedOn")
+    node = URIRef("https://example.org/kb/ext")
+    thing = URIRef("http://schema.org/Thing")
+    assert thing in set(graph.objects(node, based_on))
+    assert str(graph.value(thing, URIRef("http://schema.org/url"))) == "https://example.org/a"
+    identifier = URIRef("http://schema.org/identifier")
+    assert set(graph.objects(None, identifier)) == {Literal("schema:Other")}
+
+
 def test_replacement_slot_and_enum(vocab):
     assert vocab.relation_slots["isReplacedBy"].uri == "http://purl.org/dc/terms/isReplacedBy"
     assert vocab.relation_types["isReplacedBy"].is_slot

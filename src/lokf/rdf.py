@@ -190,15 +190,24 @@ def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     return out
 
 
-def _iri_terms(context) -> set[str]:
-    """The terms a JSON-LD context types ``@id`` or ``@vocab``: those whose
-    string values JSON-LD reads as IRIs."""
-    out: set[str] = set()
+def _context_terms(context) -> dict:
+    """The term definitions of a JSON-LD context, its parts merged in order."""
+    out: dict = {}
     for part in context if isinstance(context, list) else [context]:
         part = part.get("@context", part) if isinstance(part, dict) else None
-        for term, value in part.items() if isinstance(part, dict) else ():
-            if isinstance(value, dict) and value.get("@type") in ("@id", "@vocab"):
-                out.add(term)
+        if isinstance(part, dict):
+            out.update(part)
+    return out
+
+
+def _iri_keys(terms: dict) -> set[str]:
+    """The keys whose string values JSON-LD reads as IRIs under *terms*: those
+    typed ``@id`` or ``@vocab``, and the aliases of ``@id``."""
+    out = {"@id"}
+    for term, value in terms.items():
+        if value == "@id" or (isinstance(value, dict) and (
+                value.get("@type") in ("@id", "@vocab") or value.get("@id") == "@id")):
+            out.add(term)
     return out
 
 
@@ -208,8 +217,11 @@ def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=Non
 
     A domain slot named like a prefix (a ``schema`` slot) takes that prefix's
     key in the context, and JSON-LD then reads ``schema:Thing`` as an IRI with
-    the scheme ``schema``. *declared* holds the schema's prefixes; a value in a
-    field that is not IRI-valued, such as a title, stays as written.
+    the scheme ``schema``. *declared* holds the schema's prefixes. A field is
+    IRI-valued when the context types it ``@id`` or ``@vocab`` or aliases it to
+    ``@id``, such as ``sources[].id``, unless the context the node's type
+    scopes redefines it: a ``Source``-typed entry's ``id`` is a literal
+    identifier. A value in any other field, such as a title, stays as written.
     """
     if context is None:
         from lokf.schema import load_context
@@ -219,7 +231,9 @@ def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=Non
     shadowed = {name: iri for name, iri in declared.items() if name not in defined}
     if not shadowed:
         return docs
-    terms = _iri_terms(context)
+    terms = _context_terms(context)
+    keys = _iri_keys(terms)
+    type_keys = {"@type"} | {term for term, value in terms.items() if value == "@type"}
 
     def iri(value):
         if isinstance(value, str):
@@ -231,12 +245,23 @@ def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=Non
             return [iri(item) for item in value]
         return node(value) if isinstance(value, dict) else value
 
+    def node_keys(value: dict) -> set[str]:
+        out = keys
+        for key in type_keys & value.keys():
+            for name in value[key] if isinstance(value[key], list) else [value[key]]:
+                scoped = terms.get(name) if isinstance(name, str) else None
+                scoped = scoped.get("@context") if isinstance(scoped, dict) else None
+                if isinstance(scoped, dict):
+                    out = (out - scoped.keys()) | _iri_keys(scoped)
+        return out
+
     def node(value):
         if isinstance(value, list):
             return [node(item) for item in value]
         if not isinstance(value, dict):
             return value
-        return {key: iri(item) if key in terms else node(item) for key, item in value.items()}
+        local = node_keys(value)
+        return {key: iri(item) if key in local else node(item) for key, item in value.items()}
 
     return [node(doc) for doc in docs]
 
