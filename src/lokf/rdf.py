@@ -92,6 +92,29 @@ def context_prefixes(context=None) -> dict[str, str]:
     return out
 
 
+def shadowed_prefixes(declared: dict[str, str] | None, context=None) -> dict[str, str]:
+    """The prefixes of *declared*, a schema's, that *context* no longer
+    defines: a domain slot named like a prefix (a ``schema`` slot) takes that
+    prefix's key, and JSON-LD then reads ``schema:Thing`` as an IRI with the
+    scheme ``schema``."""
+    defined = context_prefixes(context)
+    return {name: iri for name, iri in (declared or {}).items() if name not in defined}
+
+
+def projection_prefixes(context=None, declared: dict[str, str] | None = None) -> dict[str, str]:
+    """The prefixes an id expands under in the projection: those *context*
+    defines, and those of *declared* that a domain slot shadows in it."""
+    return {**shadowed_prefixes(declared, context), **context_prefixes(context)}
+
+
+def expand_shadowed(ref: str, shadowed: dict[str, str]) -> str:
+    """*ref* written in full when it is a CURIE whose prefix is in *shadowed*."""
+    prefix, sep, suffix = ref.partition(":")
+    if sep and prefix in shadowed and not suffix.startswith("//"):
+        return shadowed[prefix] + suffix
+    return ref
+
+
 def _names_node(ref: str, prefixes: dict[str, str]) -> bool:
     """Whether *ref* is a CURIE, blank node or absolute IRI, as JSON-LD reads it."""
     prefix, sep, suffix = ref.partition(":")
@@ -190,11 +213,92 @@ def _as_declared_type(doc: dict, classes: set[str]) -> dict:
     return out
 
 
+def _context_terms(context) -> dict:
+    """The term definitions of a JSON-LD context, its parts merged in order."""
+    out: dict = {}
+    for part in context if isinstance(context, list) else [context]:
+        part = part.get("@context", part) if isinstance(part, dict) else None
+        if isinstance(part, dict):
+            out.update(part)
+    return out
+
+
+def _iri_keys(terms: dict) -> set[str]:
+    """The keys whose string values JSON-LD reads as IRIs under *terms*: those
+    typed ``@id`` or ``@vocab``, and the aliases of ``@id``."""
+    out = {"@id"}
+    for term, value in terms.items():
+        if value == "@id" or (isinstance(value, dict) and (
+                value.get("@type") in ("@id", "@vocab") or value.get("@id") == "@id")):
+            out.add(term)
+    return out
+
+
+def with_shadowed_curies(docs: list[dict], declared: dict[str, str], context=None, *,
+                         authored: str | None = None) -> list[dict]:
+    """Copies of *docs* with each CURIE in an IRI-valued field written in full
+    when *context* no longer defines its prefix.
+
+    A domain slot named like a prefix (a ``schema`` slot) takes that prefix's
+    key in the context, and JSON-LD then reads ``schema:Thing`` as an IRI with
+    the scheme ``schema``. *declared* holds the schema's prefixes. A field is
+    IRI-valued when the context types it ``@id`` or ``@vocab`` or aliases it to
+    ``@id``, such as ``sources[].id``, unless the context the node's type
+    scopes redefines it: a ``Source``-typed entry's ``id`` is a literal
+    identifier. A value in any other field, such as a title, stays as written.
+    With *authored*, a source entry whose ``id`` is rewritten keeps the id as
+    written under that key, as :func:`with_source_nodes` does.
+    """
+    if context is None:
+        from lokf.schema import load_context
+
+        context = load_context()
+    shadowed = shadowed_prefixes(declared, context)
+    if not shadowed:
+        return docs
+    terms = _context_terms(context)
+    keys = _iri_keys(terms)
+    type_keys = {"@type"} | {term for term, value in terms.items() if value == "@type"}
+
+    def iri(value, source=False):
+        if isinstance(value, str):
+            return expand_shadowed(value, shadowed)
+        if isinstance(value, list):
+            return [iri(item, source) for item in value]
+        return node(value, source=source) if isinstance(value, dict) else value
+
+    def node_keys(value: dict) -> set[str]:
+        out = keys
+        for key in type_keys & value.keys():
+            for name in value[key] if isinstance(value[key], list) else [value[key]]:
+                scoped = terms.get(name) if isinstance(name, str) else None
+                scoped = scoped.get("@context") if isinstance(scoped, dict) else None
+                if isinstance(scoped, dict):
+                    out = (out - scoped.keys()) | _iri_keys(scoped)
+        return out
+
+    def node(value, top=False, source=False):
+        if isinstance(value, list):
+            return [node(item, source=source) for item in value]
+        if not isinstance(value, dict):
+            return value
+        local = node_keys(value)
+        out = {key: (iri if key in local else node)(item, source=top and key == "sources")
+               for key, item in value.items()}
+        if source and authored and out.get("id") != value.get("id"):
+            out[authored] = value["id"]
+        return out
+
+    return [node(doc, top=True) for doc in docs]
+
+
 def jsonld_nodes(docs, schema: SchemaSource = None, *, base=None, context=None, authored=None) -> list[dict]:
     """Use the declared vocabulary and trusted context for exported concept nodes."""
     from lokf.schema import vocabulary
 
-    classes = set(vocabulary(schema).classes)
+    vocab = vocabulary(schema)
+    classes = set(vocab.classes)
+    docs = with_shadowed_curies(list(docs), vocab.prefixes, context, authored=authored)
     nodes = with_source_nodes(docs, base, context, authored=authored)
     return [_as_declared_type(_strip_context(doc), classes) for doc in nodes]
 

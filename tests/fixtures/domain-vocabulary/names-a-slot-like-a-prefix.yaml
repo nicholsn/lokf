@@ -1,0 +1,20 @@
+# A domain vocabulary with a slot named like the `schema` prefix that lokf
+# imports, as a format that describes extensions may have a `schema` property.
+id: https://ex.org/schema/domain-prefix-slot
+name: domain_prefix_slot
+imports:
+  - linkml:types
+  - ../../../lokf
+default_prefix: domain
+prefixes:
+  domain: https://ex.org/schema/domain/
+  linkml: https://w3id.org/linkml/
+classes:
+  Extension:
+    is_a: Concept
+    slots:
+      - schema
+slots:
+  schema:
+    range: string
+    slot_uri: domain:schema
