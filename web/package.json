@@ -17,10 +17,10 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.2",
-    "astro": "^7.4.14",
+    "@astrojs/starlight": "^0.43.3",
+    "astro": "^7.5.1",
     "astro-mermaid": "^2.2.2",
-    "cytoscape": "^3.35.0",
+    "cytoscape": "^3.35.1",
     "cytoscape-fcose": "^2.2.0",
     "mermaid": "^12.4.1",
     "sharp": "^0.35.6"
