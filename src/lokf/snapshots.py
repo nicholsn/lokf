@@ -168,14 +168,19 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
                 "graph": _digest(nt), "vocabulary": schema.vocabulary_digest,
                 "prefixes": schema.prefixes}
     revision = _digest(_json(identity).encode())
-    # Keep both the authored spelling and the subject used in the graph.
+    # Keep both the authored spelling and the subject used in the graph,
+    # expanded as the projection expands it.
     from rdflib.plugins.shared.jsonld.context import Context
 
+    from lokf.rdf import expand_shadowed, shadowed_prefixes
+
     identifiers = Context(context, base=base)
+    shadowed = shadowed_prefixes(schema.prefixes, context)
     iris = {}
     for concept in bundle.concepts:
         iri = bundle.iri(concept)
-        aliases = {iri, identifiers.resolve(iri) or iri}
+        subject = expand_shadowed(iri, shadowed)
+        aliases = {iri, identifiers.resolve(subject) or subject}
         authored = concept.data.get("id")
         if isinstance(authored, str) and authored:
             aliases.add(authored)

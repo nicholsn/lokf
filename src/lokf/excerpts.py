@@ -202,24 +202,26 @@ def _check_file(excerpt: str, path: Path, value: str) -> tuple[str, str, str] | 
     return ("excerpt.mismatch", "ERROR", problem) if problem else None
 
 
-def excerpt_conflicts(bundle, context=None):
+def excerpt_conflicts(bundle, context=None, declared=None):
     """Yield (severity, message) for excerpt conflicts."""
-    for _, _, _, severity, message in excerpt_conflict_findings(bundle, context):
+    for _, _, _, severity, message in excerpt_conflict_findings(bundle, context, declared):
         yield severity, message
 
 
-def excerpt_conflict_findings(bundle, context=None):
+def excerpt_conflict_findings(bundle, context=None, declared=None):
     """Yield a warning for each source node cited with different excerpts.
 
     A relative ``id`` names a node under its own concept; an absolute IRI or
     CURIE names one node that every concept giving it shares (SPEC §5.4).
     SHACL allows a node one ``lokf:excerpt`` and reports the node, not the
     files. Nodes are found as the projection finds them under *context*
-    (default: the published one), so two spellings of one IRI are one node.
+    (default: the published one) and the schema's *declared* prefixes, so two
+    spellings of one IRI are one node, a CURIE whose prefix a domain slot
+    shadows included.
     """
-    from lokf.rdf import context_prefixes, source_node_iri
+    from lokf.rdf import projection_prefixes, source_node_iri
 
-    prefixes = context_prefixes(context)
+    prefixes = projection_prefixes(context, declared)
 
     nodes: dict[str, list[tuple[str, str, int, str]]] = {}
     for concept in bundle.concepts:
