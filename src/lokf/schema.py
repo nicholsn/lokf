@@ -218,11 +218,12 @@ def _schema_context(inputs: SchemaInputs, core_data: bytes) -> dict:
     from linkml.generators.jsonldcontextgen import ContextGenerator
 
     document, imports = inputs.context_inputs()
-    generated = json.loads(ContextGenerator(document, importmap=imports).serialize())["@context"]
-    return _domain_context(generated, _load_context(core_data)["@vocab"])
+    generator = ContextGenerator(document, importmap=imports)
+    generated = json.loads(generator.serialize())["@context"]
+    return _domain_context(generated, _load_context(core_data)["@vocab"], dict(generator.namespaces))
 
 
-def _domain_context(generated: dict, core: str) -> dict:
+def _domain_context(generated: dict, core: str, prefixes: dict | None = None) -> dict:
     ctx = authoring_context(generated)
     # The generated @vocab is the domain's namespace, and the domain's own
     # terms are written relative to it. Make those absolute, then fall back to
@@ -236,7 +237,25 @@ def _domain_context(generated: dict, core: str) -> dict:
             elif _vocab_relative(value):
                 ctx[key] = vocab + value
         ctx["@vocab"] = core
+    # A slot named like a prefix takes that prefix's key in the context (a
+    # `schema` slot and the `schema` prefix), and JSON-LD then expands every
+    # `schema:` CURIE against the slot's IRI. Write those CURIEs out in full.
+    for name, iri in (prefixes or {}).items():
+        term = ctx.get(name)
+        if (name.startswith("@") or term is None or term == iri
+                or (isinstance(term, dict) and term.get("@id") == iri)):
+            continue
+        ctx.update({key: _expand_shadowed(value, name, str(iri)) for key, value in ctx.items()})
     return ctx
+
+
+def _expand_shadowed(value: object, prefix: str, iri: str) -> object:
+    """*value* with each ``prefix:`` CURIE in it written as a full IRI."""
+    if isinstance(value, dict):
+        return {key: _expand_shadowed(item, prefix, iri) for key, item in value.items()}
+    if isinstance(value, str) and value.startswith(prefix + ":"):
+        return iri + value[len(prefix) + 1:]
+    return value
 
 
 def _vocab_relative(iri: object) -> bool:
@@ -275,8 +294,9 @@ def schema_context(schema_path: SchemaSource = None) -> dict:
         # Preserve remote-import support, but never cache a live remote input.
         from linkml.generators.jsonldcontextgen import ContextGenerator
 
-        generated = json.loads(ContextGenerator(str(schema_path)).serialize())["@context"]
-        return _domain_context(generated, load_context()["@vocab"])
+        generator = ContextGenerator(str(schema_path))
+        generated = json.loads(generator.serialize())["@context"]
+        return _domain_context(generated, load_context()["@vocab"], dict(generator.namespaces))
     return deepcopy(_schema_context(inputs, _resolve(_CONTEXT_NAME, None).read_bytes()))
 
 
