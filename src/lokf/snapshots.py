@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from functools import lru_cache, wraps
 from hashlib import sha256
 from importlib.metadata import version
@@ -21,8 +22,7 @@ from lokf import rdf
 from lokf.model import RESERVED, _load_bundle_files, bundle_markdown_files
 from lokf.registry import _sha256, has_bundle, load_tree
 from lokf.registry_mcp import DOCUMENT_MAX_BYTES, ROWS_MAX, query_registry
-from lokf.schema import domain_schema, schema_context, schema_path, vocabulary
-from lokf.schema_sources import capture
+from lokf.schema import _PinnedProject, vocabulary
 from lokf.store import GraphStore
 
 _APPLICATION_ID = 0x4C4F4B46  # LOKF
@@ -148,17 +148,46 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
         if p.name in RESERVED and p != index:
             text(p)  # Reserved pages must also decode successfully.
     bundle = _load_bundle_files(root, files, index in files, read=text)
+    project = _PinnedProject.capture(root, checkout=checkout)
+    member = _project_member(bundle, paths, project, project_schema, expected_base)
+    _store_member(db, root, store_stat, member)
+    if files != bundle_markdown_files(root, for_snapshot=True) or not project.unchanged(checkout=checkout):
+        raise ValueError(f"Bundle or schema changed during capture: {root}. Retry capture.")
+    return member.info
+
+
+@dataclass
+class _PreparedMember:
+    info: MemberRevision
+    documents: dict[str, str]
+    iris: dict[Path, set[str]]
+    schema: _SchemaProjection
+    graph: bytes
+
+
+def _project_member(bundle, paths, project, project_schema, expected_base=None, *,
+                    validation="not_run", subjects=None, graph=None):
+    """Prepare a queryable graph before a managed writer acquires the publication lock."""
     base = bundle.projection_base
     if ("base_iri" in bundle.meta and not bundle.base_iri) or (expected_base is not None and base != expected_base):
         raise ValueError(f"Bundle base_iri {base!r} missing or disagrees with registry {expected_base!r}")
     ox.NamedNode(base)  # a named graph needs an absolute IRI
-    selected = domain_schema(None, root) if checkout else None
-    inputs = capture(schema_path(selected))  # a live schema import cannot be pinned
-    context = schema_context(inputs if selected else None)
-    schema = project_schema(inputs, bool(selected))
-    profile = {"format": _FORMAT, "validation": "not_run", "context": _digest(_json(context).encode()),
+    inputs, context = project.inputs, project.context
+    schema = project_schema(inputs, bool(project.selected))
+    profile = {"format": _FORMAT, "validation": validation, "context": _digest(_json(context).encode()),
                **schema.versions}
-    nt = _graph_bytes(bundle.graph(context=context, schema=inputs))
+    if graph is None:
+        graph = bundle.graph(context=context, schema=inputs)
+    if subjects is not None:
+        from rdflib import RDF, URIRef
+
+        for path, subject in subjects.items():
+            if (URIRef(subject), RDF.type, None) not in graph:
+                raise ValueError(f"Expected a named graph subject for {path}")
+        profile["identities"] = _digest(_json(subjects).encode())
+        profile["documents"] = _digest(_json(paths).encode())
+    nt = _graph_bytes(graph)
+    del graph
     # RDFLib can serialize IRIs that the query engine refuses. Check before publishing the head.
     try:
         deque(ox.parse(nt, format=ox.RdfFormat.N_TRIPLES), maxlen=0)
@@ -168,48 +197,44 @@ def _capture_member(db, root, store_stat, project_schema, expected_base=None, *,
                 "graph": _digest(nt), "vocabulary": schema.vocabulary_digest,
                 "prefixes": schema.prefixes}
     revision = _digest(_json(identity).encode())
-    # Keep both the authored spelling and the subject used in the graph,
-    # expanded as the projection expands it.
-    from rdflib.plugins.shared.jsonld.context import Context
-
-    from lokf.rdf import expand_shadowed, shadowed_prefixes
-
-    identifiers = Context(context, base=base)
-    shadowed = shadowed_prefixes(schema.prefixes, context)
+    # Keep both the authored spelling and the subject used in the graph.
+    if subjects is None:
+        subjects = project.subjects(bundle)
     iris = {}
-    for concept in bundle.concepts:
+    for path, concept in bundle.concepts_by_path.items():
         iri = bundle.iri(concept)
-        subject = expand_shadowed(iri, shadowed)
-        aliases = {iri, identifiers.resolve(subject) or subject}
+        aliases = {iri, subjects[path]}
         authored = concept.data.get("id")
         if isinstance(authored, str) and authored:
             aliases.add(authored)
         iris[concept.path] = aliases
-    if index in files:
-        iris[index] = {base}
-    changed = f"Bundle or schema changed during capture: {root}. Retry capture."
-    for name, digest in paths.items():
+    if "index.md" in paths:
+        iris[bundle.root / "index.md"] = {base}
+    info = {"base_iri": base, "revision": revision, "schema_revision": schema.revision, "profile": profile}
+    return _PreparedMember(info, paths, iris, schema, nt)
+
+
+def _store_member(db, root, store_stat, member):
+    revision = member.info["revision"]
+    for name, digest in member.documents.items():
         path = root / name
         raw = _read(root, path, store_stat)
         if _digest(raw) != digest:
-            raise ValueError(changed)
+            raise ValueError(f"Bundle or schema changed during capture: {root}. Retry capture.")
         # Check the retained bytes in SQLite before building a replacement BLOB.
         if not db.execute("SELECT 1 FROM blobs WHERE digest=? AND markdown=?", (digest, raw)).fetchone():
             db.execute("INSERT OR REPLACE INTO blobs VALUES (?, ?)", (digest, raw))
         db.execute("INSERT INTO documents VALUES (?, ?, ?) ON CONFLICT(member, path) DO UPDATE SET"
                    " digest=excluded.digest WHERE digest != excluded.digest", (revision, name, digest))
-    if (files != bundle_markdown_files(root, for_snapshot=True) or (checkout and selected != domain_schema(None, root))
-            or not inputs.unchanged()):
-        raise ValueError(changed)
-    member_row = (revision, schema.metadata, schema.vocabulary, schema.encoded_prefixes, nt)
+    schema = member.schema
+    member_row = (revision, schema.metadata, schema.vocabulary, schema.encoded_prefixes, member.graph)
     if not db.execute("SELECT 1 FROM members WHERE revision=? AND schema_info=? AND vocabulary=?"
                       " AND prefixes=? AND graph=?", member_row).fetchone():
         db.execute("INSERT OR REPLACE INTO members VALUES (?, ?, ?, ?, ?)", member_row)
-    for path, aliases in iris.items():
+    for path, aliases in member.iris.items():
         name = path.relative_to(root).as_posix()
         for subject in aliases:
             db.execute("INSERT OR IGNORE INTO document_iris VALUES (?, ?, ?)", (revision, subject, name))
-    return {"base_iri": base, "revision": revision, "schema_revision": schema.revision, "profile": profile}
 
 
 @contextmanager
@@ -274,6 +299,7 @@ def _writer(store, scope):
         os.close(fd)
         created = True
     with closing(sqlite3.connect(store, timeout=_LOCK_TIMEOUT)) as db, db:
+        db.execute("PRAGMA synchronous=FULL")
         db.execute("BEGIN EXCLUSIVE")  # In WAL this takes only the writer lock.
         if (db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None
                 and db.execute("PRAGMA application_id").fetchone() == (0,)
@@ -364,18 +390,23 @@ def capture_snapshot(source: Path, store: Path, *, cleared_members=()) -> Snapsh
             for locator, (target, digest) in registry._manifest_inputs.items():
                 if locator.resolve() != target or not target.is_file() or _sha256(target) != digest:
                     raise ValueError(f"Registry changed during capture: {locator}. Retry capture.")
-        manifest = {"format": _FORMAT, "kind": kind, "registry_id": registry_id,
-                    "members": sorted(members, key=lambda m: m["base_iri"])}
-        encoded = _json(manifest)
-        revision = _digest(encoded.encode())
-        db.execute("INSERT INTO snapshots VALUES (?, ?) ON CONFLICT(revision) DO UPDATE SET manifest=excluded.manifest"
-                   " WHERE manifest != excluded.manifest", (revision, encoded))
-        db.execute("INSERT OR REPLACE INTO head VALUES (1, ?, ?)", (scope, revision))
+        return _publish(db, scope, kind, members, registry_id)
+
+
+def _publish(db, scope, kind, members, registry_id=None):
+    """Advance the head inside the caller's transaction."""
+    manifest = {"format": _FORMAT, "kind": kind, "registry_id": registry_id,
+                "members": sorted(members, key=lambda m: m["base_iri"])}
+    encoded = _json(manifest)
+    revision = _digest(encoded.encode())
+    db.execute("INSERT INTO snapshots VALUES (?, ?) ON CONFLICT(revision) DO UPDATE SET manifest=excluded.manifest"
+               " WHERE manifest != excluded.manifest", (revision, encoded))
+    db.execute("INSERT OR REPLACE INTO head VALUES (1, ?, ?)", (scope, revision))
     return {"snapshot": revision, **manifest}
 
 
 class SnapshotReader:
-    """Read one captured revision per call. Only the capture command opens the store for writing."""
+    """Read one captured revision per call using a read-only connection."""
 
     def __init__(self, store: Path):
         self._uri = Path(store).resolve().as_uri() + "?mode=ro"

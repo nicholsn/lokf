@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Added
+
+- `lokf managed` publishes validated batches of concept creations, updates
+  and retirements. The CLI and stdio MCP server share generation checks and
+  durable operation receipts. The snapshot server reads the published history.
+
 ### Fixed
 
 - A domain slot named like a prefix, such as a `schema` slot, no longer

@@ -99,6 +99,103 @@ The operator controls capture. Each store belongs to one source path and one set
 
 Keep the live store on a local filesystem shared by the capture and MCP processes on the same host. SQLite uses write-ahead logging (WAL) so readers can use the published snapshot throughout a refresh. The MCP process opens the database read-only and needs either readable `-wal` and `-shm` files beside it or permission to create them in that directory. [SQLite WAL documentation](https://www.sqlite.org/wal.html#read_only_databases)
 
+## Publish a managed bundle
+
+Use a managed store when several writers need to edit one bundle and readers
+need a consistent revision. Install `lokf[build]` for validation or `lokf[shacl]`
+for the additional RDF checks. Import the Markdown once, then launch the
+writer and reader as separate stdio processes from your client.
+
+```bash
+lokf managed init examples/acme-knowledge --store ./team.sqlite --writer curator --shacl
+lokf managed mcp --store ./team.sqlite --writer curator
+lokf snapshot mcp --store ./team.sqlite
+```
+
+The host assigns the writer identity and controls access to the processes and
+the database. Give each writer its own connection. Anyone who can run arbitrary
+commands as the operator can choose an identity or change the store. Give a
+reader access to the snapshot server only. One store grants access to the
+whole retained bundle history.
+
+1. Call `get_publication()` on the writer. Use its `snapshot` on the reader
+   for `read_document`, `get_vocabulary` and `federated_sparql`. Keep the
+   `generation` for the write. It changes on each publication, even when
+   identical content yields an earlier snapshot ID.
+2. Optionally call `propose_relations()` on the writer for suggestions and
+   their generation. Include accepted edits in the Markdown of an update.
+3. Call `apply_changes` with that generation and a fresh operation ID. On
+   success, use the receipt's snapshot immediately on the reader.
+
+```json
+{
+  "expected_generation": "<generation from get_publication>",
+  "operation_id": "people-17",
+  "changes": [
+    {"op": "create", "path": "people/pat.md", "markdown": "---\ntype: Person\ntitle: Pat\n---\n"}
+  ]
+}
+```
+
+Each visible, bundle-relative concept path can occur once per batch. Use
+`update` with complete Markdown to preserve a concept's identity. To give a
+successor its own identity, create a new concept and include a change such as
+`{"op":"retire","path":"people/previous.md","superseded_by":"pat.md"}`.
+Retirement sets `status: deprecated` and keeps the document. The optional
+successor path resolves from the retired document and must point to another
+concept in the same bundle. Imports and writes reject cycles, including
+those that pass through unchanged documents. The operator owns `index.md`,
+`log.md`, schemas and resource files.
+
+The equivalent CLI takes a JSON file containing the `changes` array alone.
+
+```bash
+lokf managed head --store ./team.sqlite --writer curator
+lokf managed apply changes.json --store ./team.sqlite --writer curator --expected-generation "$generation" --operation-id people-17
+lokf managed inspect people-17 --store ./team.sqlite --writer curator
+```
+
+### Recover a write
+
+After an interrupted reply, call `inspect_operation(operation_id)` as the same
+writer. An `unknown` operation may still be running. Repeating the exact
+request is safe. The same ID with different changes or a different expected
+generation fails. A `conflict` requires reading the head again, reviewing the
+changes and using a fresh ID. For `invalid`, `incomplete` or `rejected`, inspect
+the diagnostics and submit a corrected request with a new ID. The CLI returns
+a nonzero exit code for these outcomes and for an unknown operation.
+
+The store retains snapshots and receipts for its lifetime. Each publication
+uses a single local SQLite WAL transaction with full synchronization for the
+documents, graph, head and receipt. After recovery, an operation that committed
+has a receipt even if the client lost the response. Registry captures advance
+independently.
+
+Allow disk space for history and a private staging copy per concurrent writer.
+A hard process stop can leave a `.lokf-edit-*`, `.lokf-propose-*` or
+`.lokf-import-*` directory beside the database. After stopping the writers,
+the operator can remove these temporary directories.
+
+### Inputs and permissions
+
+The store owns published Markdown. Edits to the original files, including
+`lokf propose --apply`, affect only the checkout. Submit intended changes
+through the managed writer. Keep the original project available to supply the
+schema and local evidence for future batches. The operator can replace the
+entire writer list and check policy with `lokf managed configure`. Repeat
+`--writer` for each identity, omit it to revoke all, and repeat any desired
+`--shacl` and `--strict` flags. Configuration changes fence off pending writes.
+
+Each batch privately stages the complete candidate and visible resources.
+Use a dedicated bundle directory of regular files without symlinks. For older
+bundles with project-relative evidence, `--root` at initialization can select
+a dedicated ancestor tree. The entire visible tree is copied and hashed.
+Keep the database outside that tree. The writer checks IDs, local references,
+resources and excerpts alongside normal validation. A failed or incomplete
+required check blocks publication. The receipt identifies the staged bytes,
+schema revision, policy and coverage. Local evidence contributes to the digest
+and stays outside the Markdown archive. Remote URLs remain live references.
+
 ## Validate a bundle
 
 Call `validate_bundle(bundle="/project/knowledge", check_ids=true, check_refs=true,

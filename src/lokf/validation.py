@@ -22,7 +22,7 @@ from lokf.model import Bundle, _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
 from lokf.resources import exclusion_findings, resource_findings, resource_root
-from lokf.schema import domain_schema, projection_schema, schema_context, schema_path, vocabulary
+from lokf.schema import _PinnedProject, domain_schema, projection_schema, schema_context, schema_path, vocabulary
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
 
 MAX_DIAGNOSTICS = 100
@@ -337,21 +337,24 @@ def _schema_findings(report, bundle, schema, emit):
             emit(f"[{shown}] {message}")
 
 
-def _shacl_findings(report, bundle, selected, schema, emit):
+def _shacl_findings(report, bundle, selected, schema, emit, project=None):
     from rdflib import Graph, Literal, URIRef
     from rdflib.namespace import RDF, SH
     from lokf.shacl import validate_graph
 
     inputs = schema.inputs
-    shapes = schema.default_shapes if selected is None else schema.shapes
-    # Core bundles use the published authoring context. Type lookup still uses
-    # the captured schema, including for a core checkout edited during this call.
-    context = schema_context(None) if selected is None else None
+    if project:
+        # Derive the shapes from the same captured imports as the published graph.
+        shapes, context = schema.shapes, project.context
+        by_iri = {iri: bundle.concepts_by_path[path] for path, iri in project.subjects(bundle).items()}
+    else:
+        shapes = schema.default_shapes if selected is None else schema.shapes
+        context = schema_context(None) if selected is None else None
+        by_iri = bundle.by_iri()
     graph = bundle.graph(context=context, schema=inputs or selected)
-    by_iri = bundle.by_iri()
     conforms, results, text = validate_graph(graph, shapes, bundle.projection_base, by_iri)
     if conforms:
-        return
+        return graph
     if not isinstance(results, Graph):
         raise ValueError("SHACL engine could not produce a validation report")
     if emit:
@@ -366,7 +369,7 @@ def _shacl_findings(report, bundle, selected, schema, emit):
         sources = {}
         for concept_id in duplicates[str(subject)]:
             candidate = concepts[concept_id]
-            single = Bundle(bundle.root, bundle.meta, [candidate])
+            single = Bundle(bundle.root, bundle.meta, [candidate], bundle.origin)
             projection = single.graph(context=context, schema=inputs or selected)
             for pair in projection.predicate_objects(subject):
                 sources[pair] = None if pair in sources else candidate
@@ -429,7 +432,17 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
     ``strict`` makes a content warning an error. A coverage warning, which says
     a check could not look at something, stays a warning.
     """
+    report, _, _ = _validate_bundle(bundle, schema=schema, check_ids=check_ids, check_refs=check_refs,
+                                    check_resources=check_resources, check_excerpts=check_excerpts, shacl=shacl,
+                                    root=root, strict=strict, max_diagnostics=max_diagnostics, emit=emit)
+    return report
+
+
+def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_excerpts, shacl, root, strict,
+                     project: _PinnedProject | None = None, schema=None, max_diagnostics=50, emit=None):
+    """Return the report, parsed bundle and any conforming SHACL graph for publication."""
     directory = Path(bundle)
+    kb = graph = None
     selected = {"input": True, "schema": True, "logs": True, "exclusions": True,
                 "excerpt_conflicts": True, "events": True, "ids": check_ids, "refs": check_refs,
                 "resources": check_resources, "excerpts": check_excerpts, "shacl": shacl}
@@ -443,7 +456,7 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
         report._unavailable(current, code, message, exit_code)
         if emit:
             emit(cli_message or message)
-        return report
+        return report, None, None
 
     try:
         if not directory.is_dir():
@@ -461,7 +474,7 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
                 current = "shacl"
                 return unavailable("dependency.shacl", "SHACL validation needs the optional extra: pip install 'lokf[shacl]'")
         current = "schema"
-        report.selected_schema = domain_schema(schema, directory)
+        report.selected_schema = project.selected if project else domain_schema(schema, directory)
         current = "input"
 
         def skipped(file, type_name):
@@ -476,6 +489,8 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
         report.checks[current] = "passed"
         kb = _load_bundle_files(directory, markdown_files, directory / "index.md" in markdown_files,
                                 validating=True, skipped=skipped)
+        if project:
+            kb.origin = project.root
         version = effective_okf_version(kb.meta)
         # A plain OKF bundle can omit both its index and its version. Keep
         # legacy LOKF producer checks for unversioned Linked Data bundles.
@@ -506,7 +521,7 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
                                    "  install:  uv pip install 'lokf[build]'\n"
                                    "  one-off:  uvx --from 'lokf[build]' lokf validate <bundle>")
             path = schema_path(report.selected_schema)
-            captured = projection_schema(path)
+            captured = project.inputs if project else projection_schema(path)
             prepared = _local_schema(captured) if isinstance(captured, SchemaInputs) else _ValidationSchema(path)
             inputs = prepared.inputs
             report.schema_revision = inputs.metadata()["revision"] if inputs else None
@@ -547,7 +562,9 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
 
         # Source ids expand under the projection's context; a schema with live
         # imports falls back to the published one rather than fetching here.
-        if report.selected_schema is None or inputs is None:
+        if project:
+            source_context, declared = project.context, vocabulary(project.inputs).prefixes
+        elif report.selected_schema is None or inputs is None:
             source_context, declared = schema_context(None), vocabulary(None).prefixes
         else:
             source_context, declared = schema_context(inputs), vocabulary(inputs).prefixes
@@ -586,13 +603,13 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
                 record_located(current, excerpt_findings(kb, resource_dir, report.excerpts))
         # The projection is sound once no check found an error of its own, so
         # a warning strict mode raised does not stop SHACL.
+        if report.errors == 0 and (project or (shacl and report.open_okf)):
+            for concept in kb.concepts:
+                normalize_for_consumption(concept.data)
         if shacl and report.errors == 0:
             current = "shacl"
             report.checks[current] = "passed"
-            if report.open_okf:
-                for concept in kb.concepts:
-                    normalize_for_consumption(concept.data)
-            _shacl_findings(report, kb, report.selected_schema, prepared, emit)
+            graph = _shacl_findings(report, kb, report.selected_schema, prepared, emit, project)
     except DocumentError as exc:
         report._record(current, exc.code, "error", exc.reason.splitlines()[0],
                       Path(exc.where).relative_to(directory).as_posix(), line=exc.line)
@@ -609,4 +626,4 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
         if current == "schema" and report.selected_schema is None and isinstance(exc, (FileNotFoundError, ValueError)):
             reason = str(exc).partition("\n")[0] or reason
         return unavailable(current + ".unavailable", reason, cli_message=str(exc))
-    return report
+    return report, kb, graph
