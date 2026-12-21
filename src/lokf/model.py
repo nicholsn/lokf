@@ -102,6 +102,10 @@ class Bundle:
         """Case-sensitive bundle paths, independent of the concept's explicit IRI."""
         return {c.concept_id + ".md": c for c in self.concepts}
 
+    def concept_at(self, name: str) -> Concept | None:
+        """Resolve an exact, bundle-relative Markdown path."""
+        return self.concepts_by_path.get(name)
+
     def projected_doc(self, concept: Concept) -> dict:
         """The JSON-LD projection of one concept in its bundle's path context."""
         from lokf.paths import projected_doc
@@ -141,7 +145,7 @@ class Bundle:
         if found is not None:
             return found
         path = unquote(ref.lstrip("/")).removesuffix(".md") + ".md"
-        return self.concepts_by_path.get(path)
+        return self.concept_at(path)
 
 
     _ABSOLUTE = ("http://", "https://", "urn:")
@@ -323,12 +327,18 @@ def bundle_markdown_files(root: pathlib.Path, *, for_snapshot: bool = False) -> 
     return sorted(files)
 
 
-def _load_bundle_files(root, markdown_files, has_index, *, read=read_markdown, validating=False, skipped=None):
-    meta = {}
+def _read_index(root, has_index, read=read_markdown):
     index = root / "index.md"
-    if has_index:
-        meta = parse_index_text(read(index), str(index))
-    concepts = []
+    return parse_index_text(read(index), str(index)) if has_index else {}
+
+
+def _load_bundle_files(root, markdown_files, has_index, *, read=read_markdown, validating=False, skipped=None):
+    meta = _read_index(root, has_index, read)
+    concepts = _iter_concepts(root, meta, markdown_files, read=read, validating=validating, skipped=skipped)
+    return Bundle(root=root, meta=meta, concepts=list(concepts))
+
+
+def _iter_concepts(root, meta, markdown_files, *, read=read_markdown, validating=False, skipped=None):
     exact = effective_okf_version(meta) == "0.3"
     for p in markdown_files:
         if p.name in RESERVED:
@@ -341,5 +351,29 @@ def _load_bundle_files(root, markdown_files, has_index, *, read=read_markdown, v
             continue
         if not validating:
             normalize_for_consumption(data)
-        concepts.append(Concept(p, data, p.relative_to(root).with_suffix("").as_posix(), mappings))
-    return Bundle(root=root, meta=meta, concepts=concepts)
+        yield Concept(p, data, p.relative_to(root).with_suffix("").as_posix(), mappings)
+
+
+class _ConceptReader(Bundle):
+    """Scan once per request. Stream the index or load individual link targets."""
+
+    def __init__(self, root):
+        self._files = bundle_markdown_files(root)
+        super().__init__(root, _read_index(root, root / "index.md" in self._files), [])
+
+    def iter_concepts(self):
+        return _iter_concepts(self.root, self.meta, self._files)
+
+    @cached_property
+    def _by_path(self):
+        return {p.relative_to(self.root).as_posix(): p for p in self._files if p.name not in RESERVED}
+
+    def concept_at(self, name):
+        # Only open paths found by the bundle scanner, never a caller's path.
+        path = self._by_path.pop(name, None)
+        if path is not None:
+            found = next(_iter_concepts(self.root, self.meta, [path]), None)
+            if found:
+                self.concepts_by_path[name] = found
+                self.concepts.append(found)
+        return self.concepts_by_path.get(name)

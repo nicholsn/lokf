@@ -65,6 +65,7 @@ def test_cli_and_stdio_publication_and_retirement(source, tmp_path):
 
             head = await call("get_publication")
             assert head["generation"] == first["generation"]
+            assert await call("inspect_operation", operation_id="add") == {"operation_id": "add", "outcome": "unknown"}
             added = await call("apply_changes", expected_generation=head["generation"],
                                operation_id="add", changes=[UPDATE, CREATE])
             assert added["outcome"] == "published"

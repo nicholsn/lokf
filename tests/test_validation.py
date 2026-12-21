@@ -305,9 +305,11 @@ def test_domain_union_can_allow_an_untyped_value():
     assert [code for code, _, _ in _field_errors(error, [])] == ["schema.anyOf"]
 
 
-def test_shacl_shared_subject_attributes_only_unique_assertions(project):
-    for name, relation in [("a", "dependsOn: [missing]\n"), ("z", "")]:
-        (project / f"{name}.md").write_text(f"---\ntype: Service\nid: https://example.org/kb/shared\n{relation}---\n")
+@pytest.mark.parametrize("first_id", ["https://example.org/schema/shared", "ex:shared"])
+def test_shacl_shared_subject_attributes_only_unique_assertions(project, first_id):
+    (project / "a.md").write_text(f"---\ntype: Service\nid: {first_id}\ndependsOn: [missing]\n---\n")
+    (project / "z.md").write_text("---\ntype: Service\nid: https://example.org/schema/shared\n---\n")
+    assert validate_bundle(project, check_ids=True).checks["ids"] == "failed"
     report = validate_bundle(project, shacl=True)
     assert report.outcome == "invalid" and report.checks["ids"] == "disabled"
 

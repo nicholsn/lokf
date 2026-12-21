@@ -130,6 +130,10 @@ A client can use `lokf` as its command and pass the remaining words as arguments
 lokf registry mcp -r /path/to/lokf-registry.yaml
 ```
 
+For [Streamable HTTP](/toolkit/mcp/#streamable-http), add `--http-port PORT`
+behind an authenticated proxy. In this mode a tool call can read a checkout
+or a local distribution. Only startup can fetch remote inputs.
+
 The server includes its member index in its instructions. Pass `--index FILE`
 to supply a Markdown introduction of your own. Tools take named JSON arguments.
 Optional arguments below show their defaults.

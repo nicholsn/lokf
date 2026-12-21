@@ -76,7 +76,7 @@ def concept_target(bundle, concept, value: str, *, path_field: bool = True):
     path = local_path(bundle, concept, value, path_field=path_field)
     if path is not None:
         relative = path.relative_to(bundle.root.resolve()).as_posix()
-        return bundle.concepts_by_path.get(relative)
+        return bundle.concept_at(relative)
     return None
 
 
@@ -102,7 +102,7 @@ def projected_doc(bundle, concept):
                 entry.pop(key)
             return
         relative = path.relative_to(bundle.root.resolve()).as_posix()
-        target = bundle.concepts_by_path.get(relative)
+        target = bundle.concept_at(relative)
         if key == "superseded_by":
             if target:
                 entry[key] = bundle.iri(target)

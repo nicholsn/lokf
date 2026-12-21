@@ -86,6 +86,17 @@ class Source:
     path: str
     data: bytes
 
+    def unchanged(self) -> bool:
+        """Compare exact bytes without allocating a second copy of a large schema."""
+        block = memoryview(bytearray(min(len(self.data) + 1, 64 * 1024)))
+        offset = 0
+        with Path(self.path).open("rb") as stream:
+            while size := stream.readinto(block):
+                if not self.data.startswith(block[:size], offset):
+                    return False
+                offset += size
+        return offset == len(self.data)
+
 
 @dataclass(frozen=True)
 class SchemaInputs:
@@ -96,7 +107,7 @@ class SchemaInputs:
 
     def unchanged(self) -> bool:
         return (all(str(Path(p).resolve()) == target for p, target in self.locators)
-                and all(Path(s.path).read_bytes() == s.data for s in self.sources))
+                and all(s.unchanged() for s in self.sources))
 
     def view(self):
         from linkml_runtime.utils.schemaview import SchemaView
@@ -141,18 +152,21 @@ _cache: OrderedDict[str, SchemaInputs] = OrderedDict()
 _lock = RLock()
 
 
-def capture(path: str | Path) -> SchemaInputs:
+def capture(path: str | Path, *, check_path=None) -> SchemaInputs:
     """Capture a bounded closure using LinkML's own resolution rules.
 
     Cached interpretations are reusable only while every source still has the
     same bytes. Parsing and generation consume these bytes, so a later edit can
     never attach a new hash to an old interpretation. This is not a filesystem
-    transaction or a historical knowledge-snapshot service.
+    transaction or a historical knowledge-snapshot service. A restricted
+    reader can require approval of each resolved path before opening it.
     """
     resolved = str(Path(path).resolve())
     with _lock:
         previous = _cache.get(resolved)
-    if previous is not None and previous.unchanged():
+    # A previous caller may have admitted paths outside this reader's root.
+    # Check each new location before even comparing a cached file's bytes.
+    if check_path is None and previous is not None and previous.unchanged():
         with _lock:
             if resolved in _cache:
                 _cache.move_to_end(resolved)
@@ -165,13 +179,16 @@ def capture(path: str | Path) -> SchemaInputs:
     locators: dict[str, str] = {}
 
     def read(location: Path):
-        canonical = str(location.resolve())
+        target = location.resolve()
+        if check_path is not None:
+            check_path(target)
+        canonical = str(target)
         locators[str(location)] = canonical
         if canonical not in positions:
             if len(sources) >= MAX_SOURCES:
                 raise ValueError(f"Schema import closure exceeds {MAX_SOURCES} files")
             positions[canonical] = len(sources)
-            sources.append(Source(canonical, location.read_bytes()))
+            sources.append(Source(canonical, target.read_bytes()))
         return _definition(sources[positions[canonical]].data, canonical)
 
     class CapturedView(SchemaView):

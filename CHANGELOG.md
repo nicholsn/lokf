@@ -15,12 +15,18 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Added
 
+- The toolkit, registry, snapshot reader and managed writer can serve
+  Streamable HTTP on loopback behind an authenticated proxy. Use
+  `--http-port` to opt in. The HTTP toolkit reads one configured bundle.
+  Stdio remains the default.
 - `lokf managed` publishes validated batches of concept creations, updates
   and retirements. The CLI and stdio MCP server share generation checks and
   durable operation receipts. The snapshot server reads the published history.
 
 ### Fixed
 
+- Require MCP 2.1 or later so optional receipt fields can be absent.
+  MCP 2.0 could report a tool error after a successful managed publication.
 - A domain slot named like a prefix, such as a `schema` slot, no longer
   breaks every CURIE that uses that prefix: the projection, snapshot lookups
   and excerpt conflict checks write it out in full, so `relatedTo:

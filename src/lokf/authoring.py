@@ -521,7 +521,7 @@ class ManagedBundle:
 
 
 def build_server(bundle: ManagedBundle):
-    """Serve the writer's publication, proposal, mutation and recovery tools over stdio."""
+    """Serve one writer's publication, proposal, mutation and recovery tools over MCP."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations

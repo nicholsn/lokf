@@ -16,7 +16,7 @@ import pathlib
 import re
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from importlib import resources
 
 from lokf.schema_sources import CACHE_SIZE, SchemaInputs, UnpinnedImport, cache_per_root, capture, local_view_caches, parsed
@@ -267,6 +267,22 @@ def _vocab_relative(iri: object) -> bool:
 SchemaSource = str | pathlib.Path | SchemaInputs | None
 
 
+def _subject_resolver(context, declared, base):
+    """Resolve concept identities exactly as the JSON-LD projection does."""
+    from rdflib.plugins.shared.jsonld.context import Context
+
+    from lokf.rdf import expand_shadowed, shadowed_prefixes
+
+    identifiers = Context(context, base=base)
+    shadowed = shadowed_prefixes(declared, context)
+
+    def resolve(iri):
+        expanded = expand_shadowed(iri, shadowed)
+        return identifiers.resolve(expanded) or expanded
+
+    return resolve
+
+
 @dataclass(frozen=True)
 class _PinnedProject:
     """Keep the original namespace and one schema closure across staging and projection."""
@@ -274,33 +290,31 @@ class _PinnedProject:
     root: pathlib.Path
     selected: pathlib.Path | None
     inputs: SchemaInputs
-    context: dict
+    core_data: bytes
 
     @classmethod
-    def capture(cls, root, *, checkout=True):
+    def capture(cls, root, *, checkout=True, check_domain_path=None):
         selected = domain_schema(None, root) if checkout else None
-        inputs = capture(schema_path(selected))
-        return cls(root, selected, inputs, schema_context(inputs if selected else None))
+        inputs = capture(schema_path(selected), check_path=check_domain_path if selected else None)
+        return cls(root, selected, inputs, _resolve(_CONTEXT_NAME, None).read_bytes())
+
+    @cached_property
+    def context(self):
+        # Pin the bytes up front. Only projecting a domain needs the build extra.
+        if self.selected is None:
+            return deepcopy(_load_context(self.core_data))
+        return deepcopy(_schema_context(self.inputs, self.core_data))
 
     def unchanged(self, *, checkout=True):
         return ((not checkout or self.selected == domain_schema(None, self.root))
                 and schema_path(self.selected) == pathlib.Path(self.inputs.sources[0].path)
                 and self.inputs.unchanged()
-                and self.context == schema_context(self.inputs if self.selected else None))
+                and self.core_data == _resolve(_CONTEXT_NAME, None).read_bytes())
 
     def subjects(self, bundle):
         """Expand concept IDs under the context used by the RDF projection."""
-        from rdflib.plugins.shared.jsonld.context import Context
-
-        from lokf.rdf import expand_shadowed, shadowed_prefixes
-
-        identifiers = Context(self.context, base=bundle.projection_base)
-        shadowed = shadowed_prefixes(vocabulary(self.inputs).prefixes, self.context)
-        subjects = {}
-        for path, concept in bundle.concepts_by_path.items():
-            iri = expand_shadowed(bundle.iri(concept), shadowed)
-            subjects[path] = identifiers.resolve(iri) or iri
-        return subjects
+        resolve = _subject_resolver(self.context, vocabulary(self.inputs).prefixes, bundle.projection_base)
+        return {path: resolve(bundle.iri(concept)) for path, concept in bundle.concepts_by_path.items()}
 
 
 def projection_schema(source: SchemaSource) -> SchemaSource:

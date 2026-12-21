@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: The lokf-mcp stdio server that lets an agent drive the toolkit over MCP.
+description: Run the toolkit, registry, snapshot reader and managed writer over stdio or Streamable HTTP.
 sidebar:
   order: 6
 ---
@@ -12,15 +12,15 @@ its text output. Every tool returns JSON-serializable values.
 
 ## Running it
 
-The server speaks MCP over **stdio**. Two equivalent ways to launch it:
+The server uses **stdio** by default. These commands start the same server.
 
 ```bash
 uv run lokf mcp     # the CLI subcommand
 lokf-mcp            # the dedicated console script (same server)
 ```
 
-`lokf-mcp` is the entry point you point an MCP client at, because a client
-launches the server as a subprocess and talks to it over stdin/stdout.
+Use stdio when the client can start a subprocess. For a service behind an
+authenticated proxy, use [Streamable HTTP](#streamable-http).
 
 ## Client configuration
 
@@ -53,7 +53,8 @@ If `lokf` is installed in a project virtualenv rather than on the global
 
 ## The tools
 
-Use a bundle directory on the server's filesystem for `bundle`. In
+Over stdio, use a bundle directory on the server's filesystem for `bundle`.
+Over HTTP, use `"."` for the configured bundle. In
 `describe_concept`, `concept_id` is a path relative to the bundle, such as
 `metrics/weekly-active-users`. Tools take named JSON arguments. Optional
 arguments below show their defaults.
@@ -70,6 +71,70 @@ arguments below show their defaults.
 | `bundle_summary(bundle)` | Concept, triple and relation-edge counts, counts by type and trust tier, and a stale-concept count. |
 
 To query several bundles together, use the [registry MCP server](/toolkit/registry/#for-agents).
+
+## Streamable HTTP
+
+Pass `--http-port` to serve [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+at `http://127.0.0.1:PORT/mcp`. Responses use JSON. Each request is independent.
+The [graph browser and SPARQL endpoint](/toolkit/serve/) run separately.
+
+**Anyone who can reach the listening port gets all the tools on that server.**
+LOKF binds to IPv4 loopback and delegates authentication to the deployment.
+Run the server and its authenticating proxy in an isolated network namespace.
+Keep unrelated processes out of that namespace. Publish only the proxy's TLS
+listener. A shared machine's loopback interface alone cannot isolate users.
+
+Choose the command for the access you intend to grant. These examples assume
+an existing bundle, registry or [managed store](#publish-a-managed-bundle).
+
+```bash
+lokf mcp --bundle ./knowledge --root . --http-port 8001
+lokf registry mcp --registry ./lokf-registry.yaml --http-port 8002
+lokf snapshot mcp --store ./team.sqlite --http-port 8003
+lokf managed mcp --store ./team.sqlite --writer curator --http-port 8004
+```
+
+* **Toolkit.** Serve one read-only bundle. Call `bundle_summary(bundle=".")`
+  or `convert(source="people/sam.md")`. Conversion accepts `"."` or the exact
+  path of a visible concept. Omit `schema` and `root` from calls. The operator
+  selects the resource root, which defaults to the bundle. Include the project
+  directory when its domain schema, local imports or evidence live beside the
+  bundle. Keep the project and working directory trusted and mounted read-only.
+  Restart to adopt changes to the schema, its imports or the core context.
+  Single-concept reads load the document and its link targets on demand.
+  Run `validate_bundle` to check the entire bundle. Set `base_iri` to avoid
+  exposing the bundle directory in generated `file:` IRIs.
+  `propose_relations` can suggest edits. HTTP rejects `apply=true`.
+* **Registry.** The operator controls the manifest, index, built graph and
+  member clearances. Startup can fetch configured registries and member graphs.
+  HTTP tool calls read only local checkouts and local distributions.
+  The server omits local file locations from owner and source metadata.
+  Restart after moving a checkout or distribution. Use
+  [snapshots](#read-a-retained-revision) for pinned reads.
+* **Reader.** Grant access to one store's entire retained history. Keep
+  separate stores for audiences with different permissions, including access
+  to earlier revisions and cleared members.
+* **Writer.** Route only the authenticated `curator` identity to port 8004.
+  Use a separate process and route for each additional writer. The operator's
+  `--writer` determines who can publish and recover receipts. Keep that identity
+  stable across credential rotation. After a lost reply, inspect the operation
+  under the same writer before retrying the exact batch.
+
+At the proxy, validate the public host, authenticate and authorise **every**
+request before routing, including discovery, and reject browser origins.
+Forward the backend Host (for example `127.0.0.1:8003`) and preserve MCP
+protocol headers. Strip client credentials after authentication. The backend
+accepts machine clients without an Origin header. Remove revoked grants at
+the proxy and restrict filesystem and outbound network access to the inputs
+needed by each process.
+
+Set proxy timeouts and concurrency limits appropriate for the workload.
+The backend sets a concurrency limit of 32 and caps each request body at
+4 MiB. `--max-request-bytes` changes the cap for that process. The smaller of
+the proxy and server limits applies to the whole encoded request, including
+JSON escaping and all edits. An oversized request receives HTTP 413 before
+dispatch. Raise both limits to accommodate a larger batch when appropriate.
+Splitting a batch loses its atomicity.
 
 ## Read a retained revision
 
@@ -198,7 +263,7 @@ and stays outside the Markdown archive. Remote URLs remain live references.
 
 ## Validate a bundle
 
-Call `validate_bundle(bundle="/project/knowledge", check_ids=true, check_refs=true,
+Over stdio, call `validate_bundle(bundle="/project/knowledge", check_ids=true, check_refs=true,
 shacl=true)` to check content against its declared vocabulary. The optional
 `schema`, `check_resources`, `check_excerpts` and `root` arguments mirror
 `lokf validate`. Install `lokf[build]` for validation and `lokf[shacl]` for SHACL.
@@ -231,6 +296,9 @@ shacl=true)` to check content against its declared vocabulary. The optional
   files. A validation report describes one run and grants no write permission.
 
 ## Discover a project's vocabulary
+
+Over HTTP, `get_vocabulary()` uses the configured bundle. The following path
+selectors apply to stdio clients.
 
 Use `get_vocabulary(bundle="/projects/example/knowledge")` to read the schema
 declared by the project's nearest `[tool.lokf].schema` in `pyproject.toml`.
@@ -297,7 +365,7 @@ base with no bespoke code:
   triples landed on the right subjects.
 - **Enrich** — call `propose_relations` to surface typed edges the prose already
   implies, review the confidence and rationale, and pass `min_confidence`
-  and `apply=true` to write proposals at or above the chosen threshold.
+  and `apply=true` over stdio to write proposals at or above the chosen threshold.
 - **Answer questions** — turn a natural-language question into a `sparql_query`
   against the bundle and read back the rows.
 - **Stay schema-correct** — call `get_vocabulary` to discover the classes and relations a

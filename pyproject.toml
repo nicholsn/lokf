@@ -34,8 +34,10 @@ dependencies = [
     "typer>=0.15",
     "typing-extensions>=4.0",
     "pyoxigraph>=0.5.4",
-    # 2.0 removed `mcp.server.fastmcp`; MCPServer is its successor.
-    "mcp>=2.0",
+    # 2.0 treats optional receipt fields as required, even after a successful write.
+    "mcp>=2.1",
+    "pydantic>=2",
+    "uvicorn>=0.31.1; sys_platform != 'emscripten'",
     # Runtime for the generated dataclass bindings (src/lokf/datamodel.py).
     # linkml_runtime is light; the heavy `linkml` generator stays in the
     # `build` extra.
@@ -72,7 +74,7 @@ Issues = "https://github.com/nicholsn/lokf/issues"
 [project.scripts]
 lokf = "lokf.cli:app"
 lokf-build = "lokf.build:main"
-lokf-mcp = "lokf.mcp_server:main"
+lokf-mcp = "lokf.cli:mcp_main"
 
 [dependency-groups]
 dev = [
