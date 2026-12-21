@@ -267,6 +267,42 @@ def _vocab_relative(iri: object) -> bool:
 SchemaSource = str | pathlib.Path | SchemaInputs | None
 
 
+@dataclass(frozen=True)
+class _PinnedProject:
+    """Keep the original namespace and one schema closure across staging and projection."""
+
+    root: pathlib.Path
+    selected: pathlib.Path | None
+    inputs: SchemaInputs
+    context: dict
+
+    @classmethod
+    def capture(cls, root, *, checkout=True):
+        selected = domain_schema(None, root) if checkout else None
+        inputs = capture(schema_path(selected))
+        return cls(root, selected, inputs, schema_context(inputs if selected else None))
+
+    def unchanged(self, *, checkout=True):
+        return ((not checkout or self.selected == domain_schema(None, self.root))
+                and schema_path(self.selected) == pathlib.Path(self.inputs.sources[0].path)
+                and self.inputs.unchanged()
+                and self.context == schema_context(self.inputs if self.selected else None))
+
+    def subjects(self, bundle):
+        """Expand concept IDs under the context used by the RDF projection."""
+        from rdflib.plugins.shared.jsonld.context import Context
+
+        from lokf.rdf import expand_shadowed, shadowed_prefixes
+
+        identifiers = Context(self.context, base=bundle.projection_base)
+        shadowed = shadowed_prefixes(vocabulary(self.inputs).prefixes, self.context)
+        subjects = {}
+        for path, concept in bundle.concepts_by_path.items():
+            iri = expand_shadowed(bundle.iri(concept), shadowed)
+            subjects[path] = identifiers.resolve(iri) or iri
+        return subjects
+
+
 def projection_schema(source: SchemaSource) -> SchemaSource:
     """Pin explicit local schema inputs for all consumers of one projection."""
     if source is None or isinstance(source, SchemaInputs):

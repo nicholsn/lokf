@@ -931,6 +931,102 @@ def snapshot_mcp(
 
 
 # ---------------------------------------------------------------------------
+# managed — publish one validated bundle
+# ---------------------------------------------------------------------------
+managed_app = typer.Typer(help="Publish validated changes to a managed bundle.", no_args_is_help=True)
+app.add_typer(managed_app, name="managed")
+
+
+def _managed_result(fn, *args, **kwargs):
+    try:
+        result = fn(*args, **kwargs)
+    except Exception as exc:
+        _err(str(exc))
+        raise typer.Exit(1)
+    if result is not None:
+        typer.echo(json.dumps(result, indent=2))
+        if result.get("outcome") not in (None, "published"):
+            raise typer.Exit(1)
+
+
+@managed_app.command("init")
+def managed_init(
+    source: Path = typer.Argument(..., exists=True, file_okay=False),
+    store: Path = typer.Option(..., "--store", dir_okay=False),
+    writer: list[str] = typer.Option(..., "--writer", help="Allowed writer. Repeat for each identity."),
+    root: Optional[Path] = typer.Option(None, "--root", exists=True, file_okay=False,
+                                       help="Dedicated resource tree containing the bundle. Defaults to SOURCE."),
+    shacl: bool = typer.Option(False, "--shacl"),
+    strict: bool = typer.Option(False, "--strict"),
+) -> None:
+    """Validate and import a bundle into a fresh managed store."""
+    from lokf.authoring import initialize_store
+
+    _managed_result(initialize_store, source, store, writers=writer, root=root, shacl=shacl, strict=strict)
+
+
+@managed_app.command("configure")
+def managed_configure(
+    store: Path = typer.Option(..., "--store", exists=True, dir_okay=False),
+    writer: list[str] = typer.Option([], "--writer", help="Repeat for each allowed writer. Omit to revoke all."),
+    shacl: bool = typer.Option(False, "--shacl"),
+    strict: bool = typer.Option(False, "--strict"),
+) -> None:
+    """Replace the entire writer list and validation policy."""
+    from lokf.authoring import configure_store
+
+    _managed_result(configure_store, store, writers=writer, shacl=shacl, strict=strict)
+
+
+@managed_app.command("head")
+def managed_head(store: Path = typer.Option(..., "--store"), writer: str = typer.Option(..., "--writer")) -> None:
+    """Print the current generation and snapshot."""
+    from lokf.authoring import ManagedBundle
+
+    _managed_result(lambda: ManagedBundle(store, writer).get_publication())
+
+
+@managed_app.command("apply")
+def managed_apply(
+    changes: Path = typer.Argument(..., exists=True, dir_okay=False, help="JSON array of concept changes."),
+    store: Path = typer.Option(..., "--store"),
+    writer: str = typer.Option(..., "--writer"),
+    expected_generation: str = typer.Option(..., "--expected-generation"),
+    operation_id: str = typer.Option(..., "--operation-id"),
+) -> None:
+    """Publish a batch, or recover the receipt of an identical request."""
+    from lokf.authoring import ManagedBundle
+
+    def apply():
+        batch = json.loads(changes.read_text(encoding="utf-8"))
+        return ManagedBundle(store, writer).apply_changes(expected_generation, operation_id, batch)
+
+    _managed_result(apply)
+
+
+@managed_app.command("inspect")
+def managed_inspect(operation_id: str, store: Path = typer.Option(..., "--store"),
+                    writer: str = typer.Option(..., "--writer")) -> None:
+    """Look up one writer's operation after an interrupted request."""
+    from lokf.authoring import ManagedBundle
+
+    _managed_result(lambda: ManagedBundle(store, writer).inspect_operation(operation_id))
+
+
+@managed_app.command("mcp")
+def managed_mcp(store: Path = typer.Option(..., "--store"), writer: str = typer.Option(..., "--writer")) -> None:
+    """Serve managed authoring over stdio with a host-assigned writer identity."""
+    from lokf.authoring import ManagedBundle, build_server
+
+    try:
+        server = build_server(ManagedBundle(store, writer))
+    except Exception as exc:
+        _err(str(exc))
+        raise typer.Exit(1)
+    server.run(transport="stdio")
+
+
+# ---------------------------------------------------------------------------
 # registry — federate multiple bundles (meta-lokf); see SPEC §11
 # ---------------------------------------------------------------------------
 registry_app = typer.Typer(
