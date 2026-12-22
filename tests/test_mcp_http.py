@@ -147,11 +147,17 @@ def test_http_registry(bundle, tmp_path):
     async def run():
         async with endpoint("registry", "mcp", "--registry", reg.path) as (client, name, tools, _):
             assert name == "lokf-registry" and len(tools) == 5
+            description = next(t for t in (await client.list_tools()).tools if t.name == "read_document").description
+            assert "no local copy" in description and "source URL was not checked" in description
             assert (await call(client, "read_document", iri=BASE + "note"))["markdown"] == NOTE
             assert (await call(client, "resolve_iri", iri=BASE + "note"))["source_url"] is None
+            (bundle / "note.md").write_bytes(b"\xff")
+            failure = await call(client, "read_document", iri=BASE + "note")
+            assert failure["code"] == "invalid_utf8" and str(bundle) not in str(failure)
+            (bundle / "note.md").write_text(NOTE)
             bundle.rename(tmp_path / "moved")
             bundle.symlink_to(tmp_path / "moved", target_is_directory=True)
-            assert "error" in await call(client, "read_document", iri=BASE + "note")
+            assert (await call(client, "read_document", iri=BASE + "note"))["code"] == "read_error"
 
     asyncio.run(run())
 
