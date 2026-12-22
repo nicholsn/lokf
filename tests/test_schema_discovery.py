@@ -78,6 +78,41 @@ def revise(path, old="aboutIssuerV1", new="aboutIssuerV2"):
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
 
+def test_bound_server_pins_only_the_configured_project(project, tmp_path, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from lokf.schema_sources import SchemaInputs
+
+    bundle = project / "bundle"
+    server = mcp.build_server(bundle, root=project)
+    result = asyncio.run(server.call_tool("get_vocabulary", {}))
+    assert "SpecialNote" in json.loads(result.content[0].text)["classes"]
+    # A cached import must still pass the next server's root check.
+    with pytest.raises(ValueError, match="outside"):
+        mcp.build_server(bundle)
+    member = project / "member.yaml"
+    # A change after the guard must not switch the projection mid-request.
+    unchanged = SchemaInputs.unchanged
+
+    def checked(inputs):
+        assert unchanged(inputs)
+        revise(member)
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SchemaInputs, "unchanged", checked)
+        result = asyncio.run(server.call_tool("convert", {"source": "note.md", "format": "nt"}))
+        assert "<https://example.org/aboutIssuerV1>" in json.loads(result.content[0].text)["rdf"]
+    with pytest.raises(ToolError, match="project changed"):
+        asyncio.run(server.call_tool("get_vocabulary", {}))
+    revise(member, "aboutIssuerV2", "aboutIssuerV1")
+    member.rename(tmp_path / "outside.yaml")
+    member.symlink_to(tmp_path / "outside.yaml")
+    with pytest.raises(ToolError, match="project changed"):
+        asyncio.run(server.call_tool("get_vocabulary", {}))
+    with pytest.raises(ValueError, match="outside"):
+        mcp.build_server(bundle, root=project)
+
+
 @pytest.mark.parametrize("cwd", ["neutral", "project"])
 def test_discovery_matches_query_and_cli(project, tmp_path, monkeypatch, cwd):
     monkeypatch.chdir(tmp_path if cwd == "neutral" else project)

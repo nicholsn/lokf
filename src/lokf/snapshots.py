@@ -530,7 +530,7 @@ class SnapshotReader:
 
 
 def build_server(reader: SnapshotReader):
-    """Expose retained snapshots directly over the same stdio transport as the live registry."""
+    """Expose retained snapshots through read-only MCP tools."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations

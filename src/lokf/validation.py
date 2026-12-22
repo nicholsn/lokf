@@ -18,11 +18,12 @@ from linkml_runtime.utils.formatutils import underscore
 from lokf.events import event_diagnostics
 from lokf.excerpts import excerpt_conflict_findings, excerpt_findings
 from lokf.logs import _check_log_files
-from lokf.model import Bundle, _load_bundle_files, bundle_markdown_files
+from lokf.model import _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
 from lokf.resources import exclusion_findings, resource_findings, resource_root
-from lokf.schema import _PinnedProject, domain_schema, projection_schema, schema_context, schema_path, vocabulary
+from lokf.schema import (_PinnedProject, _subject_resolver, domain_schema, projection_schema, schema_context,
+                         schema_path, vocabulary)
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
 
 MAX_DIAGNOSTICS = 100
@@ -337,40 +338,37 @@ def _schema_findings(report, bundle, schema, emit):
             emit(f"[{shown}] {message}")
 
 
-def _shacl_findings(report, bundle, selected, schema, emit, project=None):
+def _shacl_findings(report, bundle, schema, emit, owners, project=None):
     from rdflib import Graph, Literal, URIRef
     from rdflib.namespace import RDF, SH
+    from lokf.rdf import docs_to_graph
     from lokf.shacl import validate_graph
 
-    inputs = schema.inputs
+    selected = report.selected_schema
+    source = schema.inputs or selected
     if project:
         # Derive the shapes from the same captured imports as the published graph.
         shapes, context = schema.shapes, project.context
-        by_iri = {iri: bundle.concepts_by_path[path] for path, iri in project.subjects(bundle).items()}
     else:
         shapes = schema.default_shapes if selected is None else schema.shapes
         context = schema_context(None) if selected is None else None
-        by_iri = bundle.by_iri()
-    graph = bundle.graph(context=context, schema=inputs or selected)
-    conforms, results, text = validate_graph(graph, shapes, bundle.projection_base, by_iri)
+    graph = bundle.graph(context=context, schema=source)
+    conforms, results, text = validate_graph(graph, shapes, bundle.projection_base, owners)
     if conforms:
         return graph
     if not isinstance(results, Graph):
         raise ValueError("SHACL engine could not produce a validation report")
     if emit:
         emit(text)
-    duplicates = dict(bundle.duplicate_iris()) if len(by_iri) < len(bundle.concepts) else {}
-    concepts = {c.concept_id: c for c in bundle.concepts} if duplicates else {}
 
     @lru_cache(maxsize=32)
     def assertion_sources(subject):
         # RDF merges duplicate subjects. Project their already-loaded documents
         # separately only when the failing assertion needs attribution.
         sources = {}
-        for concept_id in duplicates[str(subject)]:
-            candidate = concepts[concept_id]
-            single = Bundle(bundle.root, bundle.meta, [candidate], bundle.origin)
-            projection = single.graph(context=context, schema=inputs or selected)
+        for candidate in owners[str(subject)]:
+            projection = docs_to_graph([bundle.projected_doc(candidate)], context,
+                                       base=bundle.projection_base, schema=source)
             for pair in projection.predicate_objects(subject):
                 sources[pair] = None if pair in sources else candidate
         return sources
@@ -382,11 +380,10 @@ def _shacl_findings(report, bundle, selected, schema, emit, project=None):
         focus = results.value(node, SH.focusNode)
         path = results.value(node, SH.resultPath)
         value = results.value(node, SH.value)
-        concept = by_iri.get(str(focus)) if isinstance(focus, URIRef) else None
-        if str(focus) in duplicates:
-            concept = None
-            if isinstance(path, URIRef) and isinstance(value, (URIRef, Literal)):
-                concept = assertion_sources(focus).get((path, value))
+        candidates = owners.get(str(focus), ()) if isinstance(focus, URIRef) else ()
+        concept = candidates[0] if len(candidates) == 1 else None
+        if len(candidates) > 1 and isinstance(path, URIRef) and isinstance(value, (URIRef, Literal)):
+            concept = assertion_sources(focus).get((path, value))
         prop = str(path) if isinstance(path, URIRef) else ""
         document = concept.path.relative_to(bundle.root).as_posix() if concept else ""
         reason = f"RDF value violates the SHACL {name} constraint."
@@ -575,10 +572,23 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
         ):
             if not report.open_okf:
                 record_located(current, findings)
+        if check_ids or (shacl and not report.errors):
+            current = "ids" if check_ids else "shacl"
+            # Keep every file for a graph subject, including CURIE and full-IRI spellings.
+            # With live imports we have no captured domain context to expand against.
+            resolve = None
+            if report.selected_schema is None or inputs is not None:
+                resolve = _subject_resolver(source_context, declared, kb.projection_base)
+            owners = {}
+            for iri, concept in kb._declared_iris():
+                owners.setdefault(resolve(iri) if resolve else iri, []).append(concept)
         if check_ids:
             current = "ids"
             report.checks[current] = "passed"
-            for iri, ids in kb.duplicate_iris():
+            for iri, group in owners.items():
+                if len(group) < 2:
+                    continue
+                ids = [concept.concept_id for concept in group]
                 msg = f"id declared by more than one file: {iri} ({', '.join(ids)})"
                 report._record(current, "id.duplicate", "error", msg, ids[0] + ".md", "/id")
                 if emit:
@@ -609,7 +619,7 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
         if shacl and report.errors == 0:
             current = "shacl"
             report.checks[current] = "passed"
-            graph = _shacl_findings(report, kb, report.selected_schema, prepared, emit, project)
+            graph = _shacl_findings(report, kb, prepared, emit, owners, project)
     except DocumentError as exc:
         report._record(current, exc.code, "error", exc.reason.splitlines()[0],
                       Path(exc.where).relative_to(directory).as_posix(), line=exc.line)

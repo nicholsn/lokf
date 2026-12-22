@@ -1,4 +1,4 @@
-"""An MCP stdio server that exposes the LOKF toolkit to agents.
+"""MCP tools for a local client or a single read-only bundle.
 
 LOKF is a semantic profile of the Open Knowledge Framework: a knowledge base
 is a *bundle* of markdown *concepts* (frontmatter + prose) that projects to
@@ -9,10 +9,16 @@ at a bundle directory (e.g. ``examples/acme-knowledge``) unless noted.
 """
 from __future__ import annotations
 
-from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from functools import wraps
+from pathlib import Path
+from typing import Annotated
 
-from lokf.validation import ValidationResult
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from lokf.validation import MAX_DIAGNOSTICS, ValidationResult
 
 
 def _version() -> str:
@@ -61,9 +67,9 @@ def list_concepts(bundle: str) -> list[dict]:
     derived trust tier — use describe_concept for the full record of any one.
     """
     from lokf import trust
-    from lokf.model import load_bundle
+    from lokf.model import _ConceptReader
 
-    b = load_bundle(bundle)
+    b = _ConceptReader(Path(bundle))
     return [
         {
             "concept_id": c.concept_id,
@@ -73,7 +79,7 @@ def list_concepts(bundle: str) -> list[dict]:
             "status": trust.effective_status(c.data),
             "trust_tier": trust.trust_tier(c.data),
         }
-        for c in b.concepts
+        for c in b.iter_concepts()
     ]
 
 
@@ -87,15 +93,19 @@ def describe_concept(bundle: str, concept_id: str) -> dict:
     and whether the declared contract makes it eligible for attestation.
     Returns {error: ...} if no concept matches.
     """
-    from lokf import rdf, trust
-    from lokf.computation import describe_computation
     from lokf.model import load_bundle
 
-    b = load_bundle(bundle)
+    return _describe(load_bundle(bundle), concept_id, bundle)
+
+
+def _describe(b, concept_id, local_path=None, *, project=None):
+    from lokf import rdf, trust
+    from lokf.computation import describe_computation
+
     wanted = concept_id.removesuffix(".md")
-    concept = next((c for c in b.concepts if c.concept_id == wanted), None)
+    concept = b.concept_at(wanted + ".md")
     if concept is None:
-        return {"error": f"concept {concept_id!r} not found in {bundle}"}
+        return {"error": f"concept {concept_id!r} not found in {local_path or '.'}"}
     result = {
         "iri": b.iri(concept),
         "type": concept.type,
@@ -103,12 +113,23 @@ def describe_concept(bundle: str, concept_id: str) -> dict:
         "body": concept.body,
         "frontmatter": concept.data,
         "trust": trust.trust_summary(concept.data),
-        "turtle": rdf.serialize(concept.path, "ttl", schema=_schema(bundle)),
+        "turtle": (rdf.serialize(concept.path, "ttl", schema=_schema(local_path)) if local_path is not None
+                   else _concept_rdf(b, concept, "ttl", project)),
     }
     computation = describe_computation(b, concept)
     if computation is not None:
         result["computation"] = computation
     return result
+
+
+def _concept_rdf(bundle, concept, fmt, project):
+    """Project in the given bundle, without searching a file's ancestors for another root."""
+    from lokf import rdf
+    from lokf.schema import vocabulary
+
+    graph = rdf.docs_to_graph([bundle.projected_doc(concept)], project.context,
+                              base=bundle.projection_base, schema=project.inputs)
+    return rdf.serialize_graph(graph, fmt, vocabulary(project.inputs).prefixes)
 
 
 @server.tool()
@@ -121,11 +142,20 @@ def sparql_query(bundle: str, query: str) -> dict:
     CONSTRUCT/DESCRIBE returns {turtle: '...'}. Returns {error: ...} on a bad
     query.
     """
-    from lokf.store import GraphStore, query_form
+    from lokf.store import GraphStore
+
+    try:
+        store = GraphStore.from_bundle(bundle, schema=_schema(bundle))
+    except Exception as exc:
+        return {"error": f"query failed: {exc}"}
+    return _query(store, query)
+
+
+def _query(store, query):
+    from lokf.store import query_form
 
     form = query_form(query)
     try:
-        store = GraphStore.from_bundle(bundle, schema=_schema(bundle))
         if form in ("construct", "describe"):
             return {"turtle": store.construct(query, fmt="ttl")}
         if form == "ask":
@@ -167,12 +197,17 @@ def propose_relations(
     frontmatter and each carries an ``applied`` flag.
     Resolve the bundle's declared vocabulary, or use an explicit ``schema``.
     """
-    from lokf.model import load_bundle
-    from lokf.propose import apply as apply_proposals
-    from lokf.propose import propose, proposal_row
     from lokf.schema import discover_vocabulary
 
     vocab, _ = discover_vocabulary(bundle, schema)
+    return _propose(bundle, vocab, min_confidence, apply)
+
+
+def _propose(bundle, vocab, min_confidence, apply=False):
+    from lokf.model import load_bundle
+    from lokf.propose import apply as apply_proposals
+    from lokf.propose import propose, proposal_row
+
     b = load_bundle(bundle)
     proposals = [
         p
@@ -210,11 +245,15 @@ def get_vocabulary(
     from lokf.schema import discover_vocabulary
 
     v, metadata = discover_vocabulary(bundle, schema, include_metadata=include_metadata)
+    return _vocabulary(v, all, metadata)
+
+
+def _vocabulary(v, all, metadata):
     if all:
         result = v.manifest()
     else:
         result = {"classes": dict(v.classes), "relations": [r.as_row() for r in v.relations()]}
-    if include_metadata:
+    if metadata is not None:
         result["schema_metadata"] = metadata
     return result
 
@@ -223,7 +262,8 @@ def get_vocabulary(
 def validate_bundle(
     bundle: str, schema: str | None = None, check_ids: bool = False, check_refs: bool = False,
     check_resources: bool = False, check_excerpts: bool = False, shacl: bool = False,
-    root: str | None = None, max_diagnostics: int = 50, strict: bool = False,
+    root: str | None = None, max_diagnostics: Annotated[int, Field(ge=1, le=MAX_DIAGNOSTICS)] = 50,
+    strict: bool = False,
 ) -> ValidationResult:
     """Validate a local bundle and return its verdict, checks, coverage and located diagnostics.
 
@@ -251,14 +291,18 @@ def bundle_summary(bundle: str) -> dict:
     concepts, a per-trust-tier count (OKF v0.2 §5.3), and how many concepts
     are past their ``stale_after`` date.
     """
-    from lokf import trust
-    from lokf.export import to_cytoscape
     from lokf.model import load_bundle
-    from lokf.schema import projection_schema, vocabulary
-    from lokf.store import GraphStore
+    from lokf.schema import projection_schema
 
     schema = projection_schema(_schema(bundle))
-    b = load_bundle(bundle)
+    return _summary(load_bundle(bundle), schema)
+
+
+def _summary(b, schema, context=None):
+    from lokf import trust
+    from lokf.export import to_cytoscape
+    from lokf.schema import vocabulary
+
     types: dict[str, int] = {}
     tiers: dict[str, int] = {}
     stale = 0
@@ -267,16 +311,132 @@ def bundle_summary(bundle: str) -> dict:
         tier = trust.trust_tier(c.data)
         tiers[tier] = tiers.get(tier, 0) + 1
         stale += trust.is_stale(c.data)
-    edges = to_cytoscape(b, vocabulary(schema))["edges"]
+    edge_count = len(to_cytoscape(b, vocabulary(schema))["edges"])
     return {
         "concept_count": len(b.concepts),
         "types": types,
-        # Reuse the already-loaded bundle instead of re-reading it from disk.
-        "triple_count": len(GraphStore.from_graph(b.graph(schema=schema))),
-        "relation_edge_count": len(edges),
+        "triple_count": len(b.graph(context, schema=schema)),
+        "relation_edge_count": edge_count,
         "trust_tiers": tiers,
         "stale_count": stale,
     }
+
+
+def _check_selectors(args):
+    """Reject unsupported selectors before touching the configured project."""
+    if args.get("bundle") not in (None, ".") or args.get("schema") is not None or args.get("root") is not None:
+        raise ToolError("Use '.' for the configured bundle and omit schema and root")
+    if args.get("apply"):
+        raise ToolError("This bundle is read-only. Submit edits to a managed writer.")
+
+
+def _read(fn, args, project, root):
+    """Execute against the checked schema bytes, including all local imports."""
+    from lokf import rdf
+    from lokf.model import _ConceptReader, load_bundle
+    from lokf.schema import vocabulary
+    from lokf.store import GraphStore
+    from lokf.validation import _validate_bundle
+
+    bundle, inputs = project.root, project.inputs
+    if fn is list_concepts:
+        return list_concepts(str(bundle))
+    if fn is get_vocabulary:
+        metadata = inputs.metadata() if args["include_metadata"] else None
+        return _vocabulary(vocabulary(inputs), args["all"], metadata)
+    if fn is propose_relations:
+        return _propose(bundle, vocabulary(inputs), args["min_confidence"])
+
+    if fn is validate_bundle:
+        args["bundle"] = bundle
+        if args["check_resources"] or args["check_excerpts"]:
+            args["root"] = root
+        report, _, _ = _validate_bundle(**args, project=project)
+        result = report.as_dict()
+        for item in result["diagnostics"]:
+            item["message"] = item["message"].replace(str(root), ".")
+        return result
+
+    if fn is describe_concept:
+        return _describe(_ConceptReader(bundle), args["concept_id"], project=project)
+    if fn is convert and args["source"] != ".":
+        kb = _ConceptReader(bundle)
+        concept = kb.concept_at(args["source"])
+        if concept is None:
+            raise ToolError("Expected a visible concept path relative to the configured bundle")
+        fmt = args["format"]
+        return {"format": fmt, "rdf": _concept_rdf(kb, concept, fmt, project)}
+
+    kb = load_bundle(bundle)
+    if fn is bundle_summary:
+        return _summary(kb, inputs, project.context)
+    graph = kb.graph(project.context, schema=inputs)
+    prefixes = vocabulary(inputs).prefixes
+    if fn is sparql_query:
+        return _query(GraphStore.from_graph(graph, prefixes=prefixes), args["query"])
+    if fn is convert:
+        fmt = args["format"]
+        return {"format": fmt, "rdf": rdf.serialize_graph(graph, fmt, prefixes)}
+    raise ToolError("Unknown bundle tool")
+
+
+def build_server(bundle: Path, *, root: Path | None = None):
+    """Bind the toolkit to one operator-selected project. Never register the local server over HTTP."""
+    from lokf.schema import _PinnedProject, schema_path
+    from lokf.schema_sources import capture
+
+    bundle = bundle.resolve(strict=True)
+    root = root.resolve(strict=True) if root else bundle
+    if not bundle.is_dir() or not bundle.is_relative_to(root):
+        raise ValueError("The bundle must be a directory under the project root")
+
+    # The installed core and its LinkML dependencies are trusted independently
+    # of this project's local imports. A live import cannot be pinned.
+    core = capture(schema_path())
+    trusted = {Path(source.path) for source in core.sources}
+
+    def check_path(path):
+        if not path.is_relative_to(root) and path not in trusted:
+            raise ValueError("The project schema or an import is outside --root")
+
+    project = _PinnedProject.capture(bundle, check_domain_path=check_path)
+    scoped = MCPServer("lokf", version=_version(), instructions=(
+        "Read one LOKF bundle. Use '.' for bundle and for whole-bundle conversion, or give convert "
+        "an exact bundle-relative concept path ending in .md. The server selects the schema and "
+        "resource root. Relations are proposals only. Use the managed writer to publish edits."
+    ))
+
+    def expose(fn):
+        @wraps(fn)
+        def call(**args):
+            _check_selectors(args)
+            if fn is convert:
+                from lokf.rdf import _rdflib_format
+
+                try:
+                    _rdflib_format(args["format"])
+                except ValueError as exc:
+                    return {"error": str(exc)}
+            try:
+                if (bundle.resolve(strict=True) != bundle or root.resolve(strict=True) != root
+                        or not project.unchanged()):
+                    raise ToolError("The project changed. Restart the server to adopt it.")
+                return _read(fn, args, project, root)
+            except ToolError:
+                raise
+            except Exception as exc:
+                raise ToolError("Could not read the configured bundle") from exc
+
+        if fn is propose_relations:
+            call.__doc__ = "Suggest typed relations from prose links. Leave apply false and omit schema."
+        elif fn is get_vocabulary:
+            call.__doc__ = "Read the configured project's vocabulary. Omit schema and use '.' for the bundle."
+        scoped.tool(annotations=ToolAnnotations(read_only_hint=True))(call)
+
+    for fn in (list_concepts, describe_concept, sparql_query, convert, propose_relations,
+               get_vocabulary, validate_bundle, bundle_summary):
+        expose(fn)
+    return scoped
 
 
 def main() -> None:

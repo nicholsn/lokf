@@ -885,12 +885,77 @@ def export(
     )
 
 
-@app.command()
-def mcp() -> None:
-    """Run the LOKF MCP server (stdio) so agents can drive the toolkit."""
-    from lokf.mcp_server import main as run_mcp
+# ---------------------------------------------------------------------------
+# MCP — stdio by default, or one loopback endpoint per operator-selected server
+# ---------------------------------------------------------------------------
+def _request_bytes(ctx: typer.Context, value: Optional[int]) -> Optional[int]:
+    # Validate before opening a store or fetching the registry, in either option order.
+    if value is not None and ctx.params.get("http_port") is None:
+        raise typer.BadParameter("requires --http-port")
+    return value
 
-    run_mcp()
+
+_HTTP_PORT = typer.Option(
+    None, "--http-port", min=0, max=65535, is_eager=True,
+    help="Serve Streamable HTTP on 127.0.0.1 at /mcp behind an authenticated proxy. Default: stdio.",
+)
+_REQUEST_BYTES = typer.Option(
+    None, "--max-request-bytes", min=1, callback=_request_bytes,
+    help="Limit each HTTP request body, including JSON framing (default 4 MiB).",
+)
+
+
+def _run_mcp(server, port, max_request_bytes):
+    if port is None:
+        server.run(transport="stdio")
+        return
+
+    import uvicorn
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    # One audience per process. Only the authenticating proxy should reach
+    # this socket. Accept machine clients without a browser Origin.
+    hosts = [f"{host}:{port or '*'}" for host in ("127.0.0.1", "localhost")]
+    if port == 80:
+        hosts.extend(["127.0.0.1", "localhost"])  # HTTP clients omit the default port.
+    security = TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[])
+    endpoint = server.streamable_http_app(
+        stateless_http=True, json_response=True, transport_security=security,
+        max_request_body_size=max_request_bytes or 4 * 1024 * 1024,
+    )
+    uvicorn.run(endpoint, host="127.0.0.1", port=port, proxy_headers=False, ws="none",
+                access_log=False, limit_concurrency=32)
+
+
+@app.command()
+def mcp(
+    http_port: Optional[int] = _HTTP_PORT,
+    max_request_bytes: Optional[int] = _REQUEST_BYTES,
+    bundle: Optional[Path] = typer.Option(None, "--bundle", exists=True, file_okay=False,
+                                          help="The single read-only bundle to expose over HTTP."),
+    root: Optional[Path] = typer.Option(None, "--root", exists=True, file_okay=False,
+                                        help="Trusted project and resource root for HTTP (default: the bundle)."),
+) -> None:
+    """Run the LOKF toolkit MCP server."""
+    from lokf.mcp_server import build_server, server
+
+    if http_port is None:
+        if bundle is not None or root is not None:
+            raise typer.BadParameter("--bundle and --root require --http-port")
+    else:
+        if bundle is None:
+            raise typer.BadParameter("--http-port requires --bundle")
+        try:
+            server = build_server(bundle, root=root)
+        except Exception as exc:
+            _err(f"cannot serve bundle: {exc}")
+            raise typer.Exit(1)
+    _run_mcp(server, http_port, max_request_bytes)
+
+
+def mcp_main() -> None:
+    """The standalone lokf-mcp entry point takes the same options as lokf mcp."""
+    typer.run(mcp)
 
 
 snapshot_app = typer.Typer(help="Capture and read immutable knowledge revisions.", no_args_is_help=True)
@@ -917,8 +982,10 @@ def snapshot_capture(
 @snapshot_app.command("mcp")
 def snapshot_mcp(
     store: Path = typer.Option(..., "--store", exists=True, dir_okay=False, help="Snapshot store to read."),
+    http_port: Optional[int] = _HTTP_PORT,
+    max_request_bytes: Optional[int] = _REQUEST_BYTES,
 ) -> None:
-    """Serve captured documents, graphs and vocabularies over read-only stdio MCP."""
+    """Serve captured documents, graphs and vocabularies over read-only MCP."""
     import sqlite3
     from lokf.snapshots import SnapshotReader, build_server
 
@@ -927,7 +994,7 @@ def snapshot_mcp(
     except (ValueError, OSError, sqlite3.Error) as exc:
         _err(f"cannot open snapshot store: {exc}")
         raise typer.Exit(1)
-    build_server(reader).run(transport="stdio")
+    _run_mcp(build_server(reader), http_port, max_request_bytes)
 
 
 # ---------------------------------------------------------------------------
@@ -1014,8 +1081,13 @@ def managed_inspect(operation_id: str, store: Path = typer.Option(..., "--store"
 
 
 @managed_app.command("mcp")
-def managed_mcp(store: Path = typer.Option(..., "--store"), writer: str = typer.Option(..., "--writer")) -> None:
-    """Serve managed authoring over stdio with a host-assigned writer identity."""
+def managed_mcp(
+    store: Path = typer.Option(..., "--store"),
+    writer: str = typer.Option(..., "--writer"),
+    http_port: Optional[int] = _HTTP_PORT,
+    max_request_bytes: Optional[int] = _REQUEST_BYTES,
+) -> None:
+    """Serve managed authoring over MCP with a host-assigned writer identity."""
     from lokf.authoring import ManagedBundle, build_server
 
     try:
@@ -1023,7 +1095,7 @@ def managed_mcp(store: Path = typer.Option(..., "--store"), writer: str = typer.
     except Exception as exc:
         _err(str(exc))
         raise typer.Exit(1)
-    server.run(transport="stdio")
+    _run_mcp(server, http_port, max_request_bytes)
 
 
 # ---------------------------------------------------------------------------
@@ -1369,8 +1441,10 @@ def registry_mcp(
     clear_member: list[str] = typer.Option(
         [], "--clear-member", help="Explicitly clear this sensitive member base_iri for this run; repeatable."
     ),
+    http_port: Optional[int] = _HTTP_PORT,
+    max_request_bytes: Optional[int] = _REQUEST_BYTES,
 ) -> None:
-    """Run the lokf-registry MCP server (stdio) over the federation (SPEC §11.4)."""
+    """Run the lokf-registry MCP server over the federation (SPEC §11.4)."""
     import signal
 
     from lokf.registry_mcp import RegistryTools, build_server
@@ -1378,15 +1452,17 @@ def registry_mcp(
     tree = _registry_tree(registry, clear_member)
     store = _registry_store(registry, quads, tree, clear_member)
     text = index.read_text(encoding="utf-8") if index else None
-    tools = RegistryTools(tree, store, index=text, cleared_members=clear_member)
+    tools = RegistryTools(tree, store, index=text, cleared_members=clear_member, offline=http_port is not None)
     # A client stops a stdio server with SIGTERM as often as by closing its
     # input; exiting through SystemExit lets the finally below remove the
     # downloaded archives.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    _err(f"lokf-registry: {len(store)} quads from {quads or registry}; five tools; stdio")
+    transport = "stdio" if http_port is None else "Streamable HTTP"
+    previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        build_server(tools).run(transport="stdio")
+        _err(f"lokf-registry: {len(store)} quads from {quads or registry}; five tools; {transport}")
+        _run_mcp(build_server(tools), http_port, max_request_bytes)
     finally:
+        signal.signal(signal.SIGTERM, previous)
         tools.close()
 
 def main(argv: list[str] | None = None) -> int:

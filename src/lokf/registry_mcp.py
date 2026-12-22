@@ -1,4 +1,4 @@
-"""The ``lokf-registry`` MCP stdio server over a federation (SPEC §11.4).
+"""The ``lokf-registry`` MCP server over a federation (SPEC §11.4).
 
 It serves the store :meth:`lokf.store.GraphStore.from_registry` builds, one
 named graph per member, through five tools: ``resolve_iri``, ``neighbors``,
@@ -52,7 +52,7 @@ _PREAMBLE = (
 )
 
 
-def registry_index(registry, store) -> str:
+def registry_index(registry, store, *, show_errors=True) -> str:
     """A Markdown index of the registry's members and whether each loaded."""
     from lokf.registry import has_bundle
 
@@ -64,7 +64,7 @@ def registry_index(registry, store) -> str:
         # federation.nq, where a member the build skipped has no graph.
         graph = ox.NamedNode(e.base_iri)
         if e.base_iri in store.load_errors:
-            state = f"not loaded: {store.load_errors[e.base_iri]}"
+            state = f"not loaded: {store.load_errors[e.base_iri]}" if show_errors else "not loaded"
         elif not has_bundle(e):
             state = "a registry of the members below it"
         elif not store.store.contains_named_graph(graph):
@@ -141,11 +141,14 @@ def _authored_source(entry, key: str):
 class RegistryTools:
     """The five tools over one registry and the store built from it."""
 
-    def __init__(self, registry, store, index: str | None = None, *, cleared_members=()):
+    def __init__(self, registry, store, index: str | None = None, *, cleared_members=(), offline=False):
         self.registry = registry.located()  # relative locations read beside the manifest
+        self.offline = offline  # HTTP callers may read local distributions but cannot initiate downloads.
         self.store = store
         self.cleared_members = set(cleared_members)
-        self.index = index if index is not None else registry_index(self.registry, store)
+        self.index = index if index is not None else registry_index(self.registry, store, show_errors=not offline)
+        if offline:
+            self._bind_local_files()
         self._tmp = pathlib.Path(tempfile.mkdtemp(prefix="lokf-registry-mcp-"))
         # The SDK runs tools in worker threads, so two first calls can race to
         # fetch one member's files; the lock makes the second wait and reuse.
@@ -175,13 +178,43 @@ class RegistryTools:
         return self._tmp / (hashlib.sha256(entry.base_iri.encode()).hexdigest()[:16] + suffix)
 
     # -- documents, offline first (SPEC §11.4) ------------------------------
+    def _bind_local_files(self):
+        """Keep local paths out of HTTP owner metadata and file:// source URLs."""
+        from lokf.registry import _local_ref
+
+        self._files = {}
+        for entry in self.registry.repos:
+            locations = {"path": entry.path, "archive": entry.distribution.get("archive"),
+                         "concepts": entry.distribution.get("concepts")}
+            if self._can_read(entry):
+                for key, value in locations.items():
+                    if value and (path := _local_ref(str(value))):
+                        self._files[entry.base_iri, key] = path.resolve()
+            entry.path = ""
+            entry.distribution = {k: v for k, v in entry.distribution.items() if not _local_ref(str(v))}
+            if entry.repo and _local_ref(entry.repo):
+                entry.repo = None
+            if entry.source_base and _local_ref(entry.source_base):
+                entry.source_base = ""
+
+    def _location(self, entry, key):
+        if not self.offline:
+            return entry.path if key == "path" else entry.distribution.get(key)
+        path = self._files.get((entry.base_iri, key))
+        try:
+            if path and path.resolve(strict=True) == path:
+                return path
+        except (OSError, RuntimeError):
+            pass
+        return None
+
     def _archive(self, entry) -> tuple[zipfile.ZipFile, str] | None:
         """The member's release zip and the folder in it that holds the
         bundle, fetched and opened once, and only when it matches the
         entry's checksum."""
         from lokf.registry import _archive_prefix, _fetch, _sha256
 
-        url = entry.distribution.get("archive")
+        url = self._location(entry, "archive")
         if not url:
             return None
         with self._lock:
@@ -206,7 +239,7 @@ class RegistryTools:
         """The member's concepts.jsonld by IRI, read once."""
         from lokf.registry import _fetch
 
-        url = entry.distribution.get("concepts")
+        url = self._location(entry, "concepts")
         if not url:
             return {}
         with self._lock:
@@ -234,9 +267,9 @@ class RegistryTools:
         release zip, concepts.jsonld, else (when *live*) the source URL."""
         if not self._can_read(entry):
             return None
-        if entry.path:
+        if checkout := self._location(entry, "path"):
             try:  # resolve() itself refuses a NUL a reader typed into the IRI
-                root = pathlib.Path(entry.path).resolve()
+                root = checkout if self.offline else pathlib.Path(checkout).resolve()
                 f = (root / name).resolve()
                 if (f.is_relative_to(root) and not any(p.startswith(".") for p in f.relative_to(root).parts)
                         and f.is_file()
@@ -258,7 +291,7 @@ class RegistryTools:
             if len(text.encode("utf-8")) <= DOCUMENT_MAX_BYTES:
                 return text, "concepts.jsonld"
         base = entry.source_base.rstrip("/")
-        if live and base.startswith(("https://", "http://")):
+        if live and not self.offline and base.startswith(("https://", "http://")):
             from lokf.registry import open_url  # refuses redirects into the local network
 
             try:

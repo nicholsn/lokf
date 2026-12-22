@@ -1061,6 +1061,7 @@ dependencies = [
     { name = "linkml-runtime" },
     { name = "markdown-it-py" },
     { name = "mcp" },
+    { name = "pydantic" },
     { name = "pyoxigraph" },
     { name = "pyyaml" },
     { name = "rdflib" },
@@ -1068,6 +1069,7 @@ dependencies = [
     { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "typer" },
     { name = "typing-extensions" },
+    { name = "uvicorn", marker = "sys_platform != 'emscripten'" },
 ]
 
 [package.optional-dependencies]
@@ -1098,9 +1100,10 @@ requires-dist = [
     { name = "linkml-runtime", specifier = ">=1.12.0" },
     { name = "lokf", extras = ["build"], marker = "extra == 'shacl'" },
     { name = "markdown-it-py", specifier = ">=3" },
-    { name = "mcp", specifier = ">=2.0" },
+    { name = "mcp", specifier = ">=2.1" },
     { name = "pandas", marker = "extra == 'tables'", specifier = ">=2.0" },
     { name = "pyarrow", marker = "extra == 'tables'", specifier = ">=15" },
+    { name = "pydantic", specifier = ">=2" },
     { name = "pyoxigraph", specifier = ">=0.5.4" },
     { name = "pyshacl", marker = "extra == 'shacl'", specifier = ">=0.30,<1" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -1109,6 +1112,7 @@ requires-dist = [
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
     { name = "typer", specifier = ">=0.15" },
     { name = "typing-extensions", specifier = ">=4.0" },
+    { name = "uvicorn", marker = "sys_platform != 'emscripten'", specifier = ">=0.31.1" },
 ]
 provides-extras = ["build", "shacl", "tables"]
 

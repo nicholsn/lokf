@@ -136,6 +136,19 @@ def test_live_fetch_quotes_the_concept_id(tools, monkeypatch):
     assert seen == ["https://b.example/src/a%20b%3Fc.md"]
 
 
+def test_offline_registry_reads_local_distributions_only(tools, monkeypatch):
+    tools.registry.repos[0].distribution = {"archive": A + "release.zip", "concepts": A + "concepts.jsonld"}
+    tools.registry.repos[0].source_base = A
+    monkeypatch.setattr("lokf.registry.open_url", lambda *a, **kw: pytest.fail("unexpected fetch"))
+    offline = RegistryTools(tools.registry, tools.store, offline=True)
+    try:
+        doc = offline.read_document(B + "y")
+        assert doc["read_from"] == "archive" and "distribution" not in doc["owner"]
+        assert "error" in offline.read_document(A + "missing")
+    finally:
+        offline.close()
+
+
 def test_member_titles_stay_on_one_line_in_the_index(tools):
     from lokf.registry_mcp import registry_index
 
