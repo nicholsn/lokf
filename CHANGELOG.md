@@ -25,6 +25,8 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Fixed
 
+- The registry MCP server's `read_document` tool now reports `read_error`
+  if a live source sends fewer bytes than its `Content-Length` declares.
 - Require MCP 2.1 or later so optional receipt fields can be absent.
   MCP 2.0 could report a tool error after a successful managed publication.
 - A domain slot named like a prefix, such as a `schema` slot, no longer

@@ -7,8 +7,11 @@ checked through MCPServer's async introspection, wrapped in ``asyncio.run``.
 from __future__ import annotations
 
 import asyncio
+import http.client
+import io
 import json
 import pathlib
+from unittest.mock import Mock
 from urllib.error import HTTPError
 import zipfile
 
@@ -174,6 +177,30 @@ def test_live_fetch_quotes_the_concept_id_and_reports_failures(tools, monkeypatc
     error = tools.read_document(B + "a b?c")
     assert error["code"] == code and "private details" not in str(error)
     assert seen == ["https://b.example/src/a%20b%3Fc.md"]
+
+
+@pytest.mark.parametrize(("header", "body", "error"), [
+    (b"Content-Length: 100", b"# Jane", "read_error"),
+    (b"Content-Length: 6", b"# Jane", None),
+    (b"Transfer-Encoding: chunked", b"6\r\n# Jane\r\n0\r\n\r\n", None),
+    (b"Connection: close", b"# Jane", None),
+    (b"Content-Length: 8", b"# Jane!!", "too_large"),
+])
+def test_live_fetch_checks_response_length(tools, monkeypatch, header, body, error):
+    # Use the HTTP client's framing logic, including its bounded reads at EOF.
+    sock = Mock()
+    sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + header + b"\r\n\r\n" + body)
+    response = http.client.HTTPResponse(sock)
+    response.begin()
+    monkeypatch.setattr("lokf.registry.open_url", lambda url, timeout: response)
+    monkeypatch.setattr("lokf.registry_mcp.DOCUMENT_MAX_BYTES", 6)
+    tools.registry.repos[1].distribution = {}
+
+    result = tools.read_document(B + "jane")
+    if error:
+        assert result.get("code") == error and "markdown" not in result
+    else:
+        assert result["read_from"] == "source" and result["markdown"] == "# Jane"
 
 
 def test_offline_registry_reads_local_distributions_only(tools, monkeypatch):

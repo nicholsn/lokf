@@ -338,7 +338,12 @@ class RegistryTools:
                 url = base + "/" + urllib.parse.quote(name)
                 with open_url(url, timeout=30) as resp:
                     data = resp.read(DOCUMENT_MAX_BYTES + 1)
-                _check_size(len(data))
+                    _check_size(len(data))
+                    # A bounded read can stop at EOF without raising IncompleteRead.
+                    # HTTPResponse.length counts bytes still owed, or is None for
+                    # chunked and close-delimited responses.
+                    if resp.length:
+                        raise _ReadError("read_error", "incomplete response from source URL")
                 return data.decode("utf-8"), "source"
         return None
 
