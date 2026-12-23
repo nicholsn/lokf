@@ -213,8 +213,8 @@ def validate(
     ),
     root: Optional[Path] = typer.Option(
         None, "--root", exists=True, file_okay=False,
-        help="Legacy resource root for --check-resources and --check-excerpts. "
-        "OKF 0.3 uses the bundle boundary.",
+        help="Resource root for --check-resources and --check-excerpts. In an OKF 0.3 "
+        "bundle, a resource or source path may leave the bundle for a file Git tracks here.",
     ),
     check_ids: bool = typer.Option(
         False, "--check-ids",

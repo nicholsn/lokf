@@ -21,7 +21,8 @@ from lokf.logs import _check_log_files
 from lokf.model import _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
-from lokf.resources import exclusion_findings, resource_findings, resource_root
+from lokf.paths import legacy_paths
+from lokf.resources import exclusion_findings, project_root, resource_findings, resource_root
 from lokf.schema import (_PinnedProject, _subject_resolver, domain_schema, projection_schema, schema_context,
                          schema_path, vocabulary)
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
@@ -605,7 +606,15 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
                     emit(f"[ERROR] {msg}")
         if check_resources or check_excerpts:
             current = "resources" if check_resources else "excerpts"
-            resource_dir = Path(root) if root is not None else resource_root(directory)
+            if legacy_paths(kb):
+                resource_dir = Path(root) if root is not None else resource_root(directory)
+            else:
+                # A 0.3 bundle has a resource root only when the caller names one.
+                resource_dir = root
+                try:
+                    project_root(kb, root)
+                except ValueError:
+                    return unavailable("input.root", "Resource root must hold the bundle.", 2)
             if check_resources:
                 record_located(current, resource_findings(kb, resource_dir, report.resources))
             if check_excerpts:

@@ -693,9 +693,22 @@ description or a file too large to search, stays a warning.
 `lokf validate --check-resources` checks local path fields. A 0.3 bundle uses
 the file and bundle paths in §5.3. The LOKF `exclusions` extension follows
 the same resolution policy. A source scope description receives a warning.
-External URIs are never fetched. Older bundles can use the toolkit’s legacy
-resource root for explicit resource and excerpt checks (`--root DIR`, defaulting
-to the enclosing Git repository or the bundle’s parent).
+External URIs are never fetched.
+
+A 0.3 bundle kept in a folder of a larger project can name the project's
+files. The person running the checks names the project folder with
+`--root DIR`, which must hold the bundle root. A `resource` or
+`sources[].resource` path that leaves the bundle root, such as
+`../../../docs/guide.md` in `.lokf/knowledge/guides/build.md`, is then checked
+when it resolves, symbolic links followed, to a file Git tracks inside `DIR`
+or to a folder that holds one. Any other target is an error, whether it exists
+or not. The path resolves as §5.3 says and is never tried from a second
+folder. Other path fields stay inside the bundle root, and without `--root`
+so do these.
+
+Older bundles can use the toolkit’s legacy resource root for explicit resource
+and excerpt checks (`--root DIR`, defaulting to the enclosing Git repository or
+the bundle’s parent).
 LOKF permits source and exclusion patterns such as `docs/*.svg` in these
 checks. At least one file or directory must match, and each match must stay
 inside the applicable root.
