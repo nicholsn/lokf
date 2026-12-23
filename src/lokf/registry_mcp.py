@@ -11,7 +11,7 @@ so nothing here prints; diagnostics go to stderr.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 import hashlib
 import http.client
@@ -411,15 +411,17 @@ class RegistryTools:
                         (stack if isinstance(t, ox.BlankNode) else nxt).append(t)
             frontier = nxt
 
-    def _walk(self, iris, depth, limit, max_bytes, render, *, prefixes=None):
+    def _walk(self, iris, depth, limit, max_bytes, render, *, prefixes=None, weight=None):
         cap = pages.budget(max_bytes)
         hops = max(1, min(depth, DEPTH_MAX))
         if len(iris) > LIMIT_MAX:
             return {"error": f"Use at most {LIMIT_MAX} starting IRIs"}
         try:
-            quads = self._around(iris, hops)
             count = pages.read_limits.get().triples(limit)
-            batch, cut = pages.take_graph(quads, count, cap, compact=prefixes is not None)
+            # Release Oxigraph's thread-bound iterators here. A page error
+            # can carry this frame back to the event loop via its traceback.
+            with closing(self._around(iris, hops)) as quads:
+                batch, cut = pages.take_graph(quads, count, cap, weight=weight)
         except ValueError as exc:
             return {"error": f"not an absolute IRI: {exc}"}
 
@@ -469,14 +471,15 @@ class RegistryTools:
         """Incoming and outgoing triples with their asserting graph. Reports the
         effective depth (1–3 hops), count and whether depth, triple count
         or the response budget cut the walk."""
-        def render(quads, prefixes, cap):
-            return {"iri": iri, "triples": [
-                {"graph": _graph(graph), "subject": _term(subject)["value"],
-                 "predicate": predicate.value, "object": _term(obj)}
-                for subject, predicate, obj, graph in quads
-            ]}
+        def project(quad):
+            subject, predicate, obj, graph = quad
+            return {"graph": _graph(graph), "subject": _term(subject)["value"],
+                    "predicate": predicate.value, "object": _term(obj)}
 
-        return self._walk([iri], depth, limit, max_bytes, render)
+        def render(quads, prefixes, cap):
+            return {"iri": iri, "triples": [project(q) for q in quads]}
+
+        return self._walk([iri], depth, limit, max_bytes, render, weight=lambda q: len(pages.to_json(project(q))))
 
     def subgraph(
         self, iris: list[str], depth: int = 1, limit: int = LIMIT_DEFAULT, format: str = "trig",
@@ -494,7 +497,8 @@ class RegistryTools:
             return {"format": format, "rdf": rdf}
 
         prefixes = None if format == "nquads" else self.store.prefixes
-        return self._walk(iris, depth, limit, max_bytes, render, prefixes=prefixes)
+        weight = (lambda q: len(str(q).encode())) if format == "nquads" else None
+        return self._walk(iris, depth, limit, max_bytes, render, prefixes=prefixes, weight=weight)
 
     def federated_sparql(self, query: str, limit: int | None = None, max_bytes: int | None = None) -> dict:
         """Query the union. GRAPH ?g binds the asserting member's base_iri.

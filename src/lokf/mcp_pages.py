@@ -6,11 +6,12 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from hashlib import sha256
 import hmac
 from io import BytesIO
 from itertools import chain
+import json
 import secrets
 from threading import Lock
 from time import monotonic
@@ -34,6 +35,8 @@ class ReadLimits:
     max_bytes: int = RESPONSE_BYTES
     max_rows: int = ROWS_MAX
     max_triples: int = TRIPLES_MAX
+    result_meta: dict | None = None
+    ascii_only: bool = False
 
     def rows(self, limit=None):
         return self.max_rows if limit is None else max(1, min(limit, self.max_rows))
@@ -66,8 +69,17 @@ def budget(max_bytes):
     return min(max_bytes, cap)
 
 
-def encoded_size(result):
-    """Measure wire bytes without creating an intermediate Unicode string."""
+def encoded_size(result, limits=None):
+    """Measure the JSON result as the negotiated transport will send it."""
+    limits = limits or read_limits.get()
+    if limits.result_meta:
+        # The runner stamps modern replies after call_tool returns. Include it
+        # while fitting pages, without changing the SDK's actual return value.
+        result = result.model_copy(update={"meta": {**limits.result_meta, **(result.meta or {})}})
+    if limits.ascii_only:
+        # Modern Streamable HTTP uses compact json.dumps with ensure_ascii.
+        data = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return len(json.dumps(data, ensure_ascii=True, separators=(",", ":")))
     return len(to_json(result, by_alias=True, exclude_none=True))
 
 
@@ -204,7 +216,7 @@ def _query_triples(result, limit, cap):
     return batch, None
 
 
-def take_graph(triples, limit, cap, *, compact=True):
+def take_graph(triples, limit, cap, *, weight=None):
     """Stage each distinct RDF term once. A repeated subject can be much
     larger in expanded triples than in the Turtle or TriG answer."""
     remaining = max(GRAPH_TERM_BYTES, cap)
@@ -215,7 +227,7 @@ def take_graph(triples, limit, cap, *, compact=True):
             continue
         if len(batch) == limit:
             return batch, "limit"
-        if compact:
+        if weight is None:
             for term in row:
                 if term not in terms:
                     remaining -= len(str(term).encode())
@@ -224,13 +236,26 @@ def take_graph(triples, limit, cap, *, compact=True):
                     terms[term] = term
             row = tuple(map(terms.__getitem__, row))
         else:
-            cap -= len(str(triple).encode())
+            cap -= weight(triple)
             if cap < 0:
                 return batch, "bytes"
         if isinstance(triple, ox.Quad):
             seen.add(row)  # A walk can reach the same quad from either end.
         batch.append(row)
     return batch, None
+
+
+def _canonical_triples(rows):
+    """Stabilize complete toolkit answers without expanding repeated terms."""
+    if any(isinstance(term, (ox.BlankNode, ox.Triple)) for row in rows for term in row):
+        dataset = ox.Dataset(ox.Quad(*row) for row in rows)
+        dataset.canonicalize(ox.CanonicalizationAlgorithm.RDFC_1_0)
+        terms = {}
+        rows = [tuple(terms.setdefault(t, t) for t in (q.subject, q.predicate, q.object)) for q in dataset]
+    # A long subject or predicate may occur in thousands of triples. Share
+    # its sort key as well as the term itself for the duration of this sort.
+    key = cache(str)
+    return sorted(rows, key=lambda row: tuple(map(key, row)))
 
 
 class _RDFTooLarge(Exception):
@@ -371,6 +396,9 @@ def query_page(store, query, limit=None, max_bytes=None, *, snapshot=None, pages
         if isinstance(result, bool):
             return {**meta, "boolean": result}
         if isinstance(result, _Graph):
+            if toolkit and not result.cut:
+                result.triples = _canonical_triples(result.triples)
+
             def graph(batch, reason, prefixes=store.prefixes):
                 turtle = serialize_graph(batch, ox.RdfFormat.TURTLE, prefixes, cap)
                 return answer({"turtle": turtle}, reason, count=len(batch))

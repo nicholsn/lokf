@@ -83,6 +83,39 @@ def test_neighbors_are_bounded(tools):
     assert deep["depth"] == 3 and deep["truncated"] and deep["reason"] == "depth"
 
 
+def test_walk_closes_on_worker_before_page_error(tools, monkeypatch):
+    from threading import get_ident
+    from mcp.server.mcpserver.exceptions import ToolError
+    import pyoxigraph as ox
+
+    # Track ownership without letting a real thread-bound iterator escape on failure.
+    events = []
+
+    def walk(iris, depth):
+        events.append(("open", get_ident()))
+        try:
+            yield ox.Quad(ox.NamedNode("urn:s"), ox.NamedNode("urn:p"), ox.Literal("x" * 2048))
+        finally:
+            events.append(("close", get_ident()))
+
+    monkeypatch.setattr(tools, "_around", walk)
+    with pytest.raises(ToolError, match="budget") as error:
+        asyncio.run(build_server(tools).call_tool("neighbors", {"iri": "urn:s", "max_bytes": 1024}))
+    # Keep the traceback live until after checking the generator was closed.
+    assert [action for action, _ in events] == ["open", "close"], error.value
+    assert events[0][1] == events[1][1] != get_ident()
+
+
+def test_neighbors_charge_only_projected_literal_fields(tools):
+    import pyoxigraph as ox
+
+    literal = ox.Literal("short", datatype=ox.NamedNode("urn:" + "d" * 1500))
+    tools.store.store.add(ox.Quad(ox.NamedNode("urn:s"), ox.NamedNode("urn:p"), literal, ox.NamedNode(A)))
+    result = tools.neighbors("urn:s", max_bytes=1024)
+    assert not result["truncated"] and result["count"] == 1
+    assert result["triples"][0]["object"] == {"value": "short", "kind": "literal"}
+
+
 def test_subgraph_keeps_graph_names_unless_turtle(tools):
     nq = tools.subgraph([A + "x"], format="nquads")
     assert f"<{A}> ." in nq["rdf"]

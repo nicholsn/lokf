@@ -19,6 +19,8 @@ from typing import Annotated
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp_types import SERVER_INFO_META_KEY
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field, TypeAdapter, ValidationError
 
 from lokf import mcp_pages as pages
@@ -62,7 +64,7 @@ class ReadServer(MCPServer):
     max_rows = pages.ROWS_MAX
     max_triples = pages.TRIPLES_MAX
 
-    async def call_tool(self, name, arguments, *args, **kwargs):
+    async def call_tool(self, name, arguments, context=None):
         # The SDK ignores extra arguments and can decode the string "null"
         # as an absent selector. Neither should silently start a new read.
         if "next_cursor" in arguments or "nextCursor" in arguments:
@@ -81,7 +83,7 @@ class ReadServer(MCPServer):
 
         # A committed operation and its recovery receipt are indivisible.
         if name in ("apply_changes", "inspect_operation"):
-            return await super().call_tool(name, arguments, *args, **kwargs)
+            return await super().call_tool(name, arguments, context)
 
         limit = self.max_response_bytes
         requested = arguments.get("max_bytes")
@@ -92,9 +94,15 @@ class ReadServer(MCPServer):
                 limit = min(limit, _READ_BYTES.validate_python(requested))
             except ValidationError:
                 raise ToolError(f"max_bytes must be an integer of at least {pages.MIN_BYTES}") from None
-        token = pages.read_limits.set(pages.ReadLimits(limit, self.max_rows, self.max_triples))
+        modern = context is not None and context.protocol_version in MODERN_PROTOCOL_VERSIONS
+        limits = pages.ReadLimits(
+            limit, self.max_rows, self.max_triples,
+            result_meta={SERVER_INFO_META_KEY: self._lowlevel_server.server_info_stamp} if modern else None,
+            ascii_only=modern and context.headers is not None,
+        )
+        token = pages.read_limits.set(limits)
         try:
-            result = await super().call_tool(name, arguments, *args, **kwargs)
+            result = await super().call_tool(name, arguments, context)
         except ToolError as exc:
             if isinstance(exc.__cause__, pages.PageError):
                 raise ToolError(str(exc.__cause__)) from exc
@@ -104,7 +112,7 @@ class ReadServer(MCPServer):
             raise ToolError("Tool error exceeds the response budget. Narrow the request.") from None
         finally:
             pages.read_limits.reset(token)
-        if pages.encoded_size(result) > limit:
+        if pages.encoded_size(result, limits) > limit:
             hint = "Narrow the request or raise --max-response-bytes."
             if name == "list_concepts":
                 hint = "Use list_concepts_page."

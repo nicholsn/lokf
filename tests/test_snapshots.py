@@ -431,6 +431,42 @@ def test_chunk_boundaries_and_new_head_over_stdio(tmp_path):
     asyncio.run(run())
 
 
+def test_chunks_reuse_verified_bytes_but_fresh_reads_check_storage(tmp_path, monkeypatch):
+    from lokf import snapshots
+
+    kb = bundle(tmp_path / "source", A, "First")
+    original = (kb / "note.md").read_bytes() + b"x" * 8192
+    (kb / "note.md").write_bytes(original)
+    store = tmp_path / "store.sqlite"
+    pin = capture_snapshot(kb, store)["snapshot"]
+    reader = SnapshotReader(store)
+    digest = snapshots._digest
+    checks = []
+
+    def count(data):
+        if data == original:
+            checks.append(len(data))
+        return digest(data)
+
+    monkeypatch.setattr(snapshots, "_digest", count)
+    first = reader.read_document_chunk("note.md", snapshot=pin, max_bytes=2048)
+    page = first
+    chunks = [first["markdown"]]
+    while page["truncated"]:
+        page = reader.read_document_chunk("note.md", snapshot=pin, cursor=page["next_cursor"], max_bytes=2048)
+        chunks.append(page["markdown"])
+    assert len(chunks) > 2 and "".join(chunks).encode() == original
+    assert checks == [len(original)]
+    with sqlite3.connect(store) as db:
+        db.execute("UPDATE blobs SET markdown=? WHERE digest=?", (b"damaged", first["sha256"]))
+    with pytest.raises(ValueError, match="digest mismatch"):
+        reader.read_document_chunk("note.md", snapshot=pin)
+    with sqlite3.connect(store) as db:
+        db.execute("DELETE FROM documents WHERE path='note.md'")
+    with pytest.raises(ValueError, match="unavailable"):
+        reader.read_document_chunk("note.md", snapshot=pin, cursor=first["next_cursor"])
+
+
 def test_graph_budget_includes_the_snapshot_and_both_copies(tmp_path):
     store = tmp_path / "store.sqlite"
     capture_snapshot(bundle(tmp_path / "kb", A, "First"), store)
