@@ -114,6 +114,17 @@ def test_sparql_construct():
     assert not page["truncated"] and len(Graph().parse(data=page["turtle"], format="turtle")) == 30
 
 
+def test_complete_toolkit_graph_has_stable_blank_nodes_and_order():
+    from rdflib import Graph
+
+    query = "CONSTRUCT { <urn:s> <urn:p> _:b . _:b <urn:v> ?v } WHERE { VALUES ?v { 1 2 } }"
+    first = mcp.sparql_query(BUNDLE, query)["turtle"]
+    assert len(Graph().parse(data=first, format="turtle")) == 4
+    assert mcp.sparql_query(BUNDLE, query)["turtle"] == first
+    second = mcp.sparql_query(BUNDLE, query.replace("1 2", "2 1"), limit=4)
+    assert not second["truncated"] and second["turtle"] == first
+
+
 def test_compact_graph_reuses_long_terms_and_reports_staging_limit(monkeypatch):
     from rdflib import Graph
     from lokf import mcp_pages

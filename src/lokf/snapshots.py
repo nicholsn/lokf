@@ -418,6 +418,8 @@ class SnapshotReader:
         self._graph = None
         self._graph_lock = Lock()
         self._pages = pages.SelectPages()
+        # One immutable (digest, bytes) pair per reader, at most DOCUMENT_MAX_BYTES.
+        self._chunk_cache = (None, None)
 
     @contextmanager
     def _connection(self):
@@ -462,9 +464,12 @@ class SnapshotReader:
             return row[0], members[base]
         raise SnapshotLookupError(f"Member unavailable in this snapshot: {base!r}; select a base_iri from get_snapshot")
 
-    def _document(self, path, member, snapshot, iri):
+    def _document(self, path, member, snapshot, iri, *, resume=False):
         if (path is None) == (iri is None):
             raise SnapshotLookupError("Specify either a document path or an IRI")
+        # Take one reference to the pair so a competing reader can replace it
+        # without changing these bytes. Fresh reads always verify storage.
+        cached_digest, cached_bytes = self._chunk_cache if resume else (None, None)
         with self._connection() as db:
             revision, key = self._select(db, snapshot, member)
             if iri is not None:
@@ -473,12 +478,17 @@ class SnapshotReader:
                 if len(matches) > 1:
                     raise SnapshotLookupError(f"Multiple documents declare {iri!r}; select a document path")
                 path = matches[0][0] if matches else None
-            row = db.execute("SELECT path, digest, markdown FROM documents JOIN blobs USING (digest) "
-                             "WHERE member=? AND path=?", (key, path)).fetchone()
+            # Recheck membership and blob existence even on a hit. SQLite's
+            # lazy CASE skips loading the BLOB when we have its verified bytes.
+            row = db.execute("SELECT path, digest, CASE WHEN digest=? THEN NULL ELSE markdown END "
+                             "FROM documents JOIN blobs USING (digest) WHERE member=? AND path=?",
+                             (cached_digest, key, path)).fetchone()
         if row is None:
             raise SnapshotLookupError(f"Document unavailable in this snapshot: {iri or path!r}")
         name, digest, markdown = row
-        if _digest(markdown) != digest:
+        if digest == cached_digest:
+            markdown = cached_bytes
+        elif _digest(markdown) != digest:
             raise SnapshotLookupError(f"Stored Markdown digest mismatch: {name}")
         return {"snapshot": revision, "member_revision": key, "path": name, "sha256": digest}, markdown
 
@@ -497,7 +507,7 @@ class SnapshotReader:
         cap = pages.budget(max_bytes)
         if cursor is not None and snapshot is None:
             raise pages.PageError("Pass the original snapshot with the cursor.")
-        info, markdown = self._document(path, member, snapshot, iri)
+        info, markdown = self._document(path, member, snapshot, iri, resume=cursor is not None)
         scope = ("document", info, member, path, iri)
         start = pages.position(cursor, scope)
         # Two copies (text and structured). A partial final code point
@@ -511,7 +521,10 @@ class SnapshotReader:
                 data["next_cursor"] = pages.cursor(scope, end)
             return data
 
-        return pages.fit_text(text, start, render, cap)
+        page = pages.fit_text(text, start, render, cap)
+        if page["truncated"] and len(markdown) <= DOCUMENT_MAX_BYTES:
+            self._chunk_cache = (info["sha256"], markdown)
+        return page
 
     def get_vocabulary(self, member: str | None = None, snapshot: str | None = None) -> VocabularyRead:
         """Read the retained schema metadata and vocabulary manifest of one member."""

@@ -78,8 +78,9 @@ To query several bundles together, use the [registry MCP server](/toolkit/regist
 Each server limits a read to **2 MiB** by default. Set `--max-response-bytes`
 on stdio or HTTP to change it. Tools with `max_bytes` let the caller request
 a smaller budget. The minimum for either setting is 1,024 bytes. The budget
-covers the UTF-8 JSON tool result, including text, structured content,
-escaping and cursors. Leave room for any client framing or re-encoding.
+covers the encoded JSON tool result, including text, structured content,
+server metadata, transport-specific escaping and cursors. Leave room for
+the JSON-RPC envelope and any client framing or re-encoding.
 The HTTP request limit is separate.
 
 The toolkit, registry and snapshot servers also accept two count limits.
@@ -216,7 +217,9 @@ Capture prints a JSON receipt. Call `get_snapshot()` to discover the current hea
 For a long document, concatenate the chunks in order. Each covers UTF-8
 bytes from `offset` up to but excluding `end`. Check the final length against
 `total_bytes` and the digest against `sha256`. Continue with the same
-`snapshot`, member and path or IRI even if the head advances.
+`snapshot`, member and path or IRI even if the head advances. Each reader
+can reuse one verified document (up to 5 MiB) for continuations. Starting
+a new read verifies the stored bytes again.
 
 For SELECT, set `paginate` to retain one answer. For example, start with
 
