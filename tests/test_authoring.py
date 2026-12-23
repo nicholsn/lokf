@@ -249,6 +249,31 @@ def test_recheck_project_evidence_and_policy_before_commit(source, tmp_path, mon
     assert SnapshotReader(store).get_snapshot()["snapshot"] == init["snapshot"]
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_writer_checks_a_03_bundles_project_files_against_git(source, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    source = source.rename(project / "kb")
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (project / "evidence.txt").write_text("blue sky")
+    (project / "notes.txt").write_text("blue sky")
+    subprocess.run(["git", "-C", str(project), "add", "evidence.txt"], check=True)
+    (source / "index.md").write_text('---\nbase_iri: https://example.org/kb/\nokf_version: "0.3"\n---\n')
+    (source / "class.md").write_text("---\ntype: Person\ntitle: Course\n"
+                                     "sources: [{resource: ../evidence.txt, excerpt: blue}]\n---\n")
+    store = tmp_path / "managed.sqlite"
+    init = initialize_store(source, store, writers=["pat"], root=project)
+    assert init["validation"]["outcome"] == "valid", init["validation"]
+    assert init["validation"]["excerpts"]["local"] == 1
+    writer = ManagedBundle(store, "pat")
+    untracked = {"op": "update", "path": "class.md", "markdown": (source / "class.md").read_text()
+                 .replace("evidence.txt", "notes.txt")}
+    receipt = writer.apply_changes(init["generation"], "untracked", [untracked])
+    assert receipt["outcome"] == "invalid"
+    messages = [d["message"] for d in receipt["validation"]["diagnostics"]]
+    assert any(f"names no file Git tracks in resource root {project}" in m for m in messages), messages
+
+
 def test_process_exit_before_during_and_after_publication(writer):
     script = """
 import os, sys

@@ -18,6 +18,7 @@ with the 0.x caveat that a minor release may tighten validation.
 - `lokf validate --root DIR` applies to a 0.3 bundle too: a `resource` or
   `sources[].resource` path that leaves the bundle root, such as
   `../../docs/guide.md`, is checked when it names a file Git tracks in `DIR`.
+  The managed writer does the same for a bundle initialised with `--root`.
 
 ## [0.13.0] — 2026-12-24
 

@@ -34,7 +34,7 @@ import subprocess
 from pathlib import Path
 
 from lokf.paths import legacy_paths
-from lokf.resources import TrackedFiles, _entries, checked_path, git_failure, kind_of, leaving_path, project_root
+from lokf.resources import TrackedFiles, _entries, checked_path, git_failure, kind_of, leaving_path, tracked_files
 
 GAP = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: A note stands alone: no word character, ``[`` or ``]`` just before it
@@ -126,14 +126,14 @@ def check_excerpts(bundle, root: Path | None, stats: dict | None = None):
         yield severity, message
 
 
-def excerpt_findings(bundle, root: Path | None, stats: dict | None = None):
+def excerpt_findings(bundle, root: Path | None, stats: dict | None = None, *, tracked: TrackedFiles | None = None):
     """Yield located findings for each ``sources[].excerpt`` not found in
     its local resource. *stats*, when given, receives ``local``, the excerpts
     checked against a file, and ``remote``, the ones on a URL, which is never
-    fetched, plus ``unchecked`` for local files that could not be compared."""
+    fetched, plus ``unchecked`` for local files that could not be compared.
+    A 0.3 bundle's *tracked* index, built once by the caller, serves both passes."""
     legacy = legacy_paths(bundle)
-    project = None if legacy else project_root(bundle, root)
-    tracked = TrackedFiles(project) if project else None
+    tracked = None if legacy else tracked or tracked_files(bundle, root)
     root = root.resolve() if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
@@ -157,16 +157,17 @@ def excerpt_findings(bundle, root: Path | None, stats: dict | None = None):
             if kind == "pattern":
                 yield "excerpt.resource", where, key, "ERROR", f"{label} quotes a pattern; an excerpt needs one file: {value!r}"
                 continue
-            target = leaving_path(bundle, concept, value) if tracked else None
-            if target is not None:
+            leaving = leaving_path(bundle, concept, value) if tracked else None
+            if leaving is not None:
+                target, folder = leaving
                 try:
-                    path = tracked.find(target)
+                    path = tracked.find(target, folder=folder)
                 except (OSError, subprocess.SubprocessError) as exc:
                     unchecked += 1
-                    yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot list the files Git tracks in {project}: {git_failure(exc)}"
+                    yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot list the files Git tracks in {tracked.repository}: {git_failure(exc)}"
                     continue
                 if path is None:
-                    yield "excerpt.resource", where, key, "ERROR", f"{label} names no file Git tracks in resource root {project}: {value!r}"
+                    yield "excerpt.resource", where, key, "ERROR", f"{label} names no file Git tracks in resource root {tracked.repository}: {value!r}"
                     continue
             else:
                 try:
@@ -178,7 +179,7 @@ def excerpt_findings(bundle, root: Path | None, stats: dict | None = None):
                 except (RuntimeError, ValueError) as exc:
                     yield "excerpt.resource", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"
                     continue
-            if target is None and not path.is_relative_to(root):
+            if leaving is None and not path.is_relative_to(root):
                 yield "excerpt.resource", where, key, "ERROR", f"{label} resolves outside resource root {root}: {value!r}"
             else:
                 finding = _check_file(excerpt, path, value)

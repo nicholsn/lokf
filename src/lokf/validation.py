@@ -22,7 +22,7 @@ from lokf.model import _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
 from lokf.paths import legacy_paths
-from lokf.resources import exclusion_findings, project_root, resource_findings, resource_root
+from lokf.resources import exclusion_findings, resource_findings, resource_root, tracked_files
 from lokf.schema import (_PinnedProject, _subject_resolver, domain_schema, projection_schema, schema_context,
                          schema_path, vocabulary)
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
@@ -437,8 +437,13 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
 
 
 def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_excerpts, shacl, root, strict,
-                     project: _PinnedProject | None = None, schema=None, max_diagnostics=50, emit=None):
-    """Return the report, parsed bundle and any conforming SHACL graph for publication."""
+                     project: _PinnedProject | None = None, schema=None, max_diagnostics=50, emit=None,
+                     repository=None):
+    """Return the report, parsed bundle and any conforming SHACL graph for publication.
+
+    *repository* names the Git work tree that *root* is a copy of, when the
+    checks run in one.
+    """
     directory = Path(bundle)
     kb = graph = None
     selected = {"input": True, "schema": True, "logs": True, "exclusions": True,
@@ -606,20 +611,21 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
                     emit(f"[ERROR] {msg}")
         if check_resources or check_excerpts:
             current = "resources" if check_resources else "excerpts"
+            tracked = None
             if legacy_paths(kb):
                 resource_dir = Path(root) if root is not None else resource_root(directory)
             else:
                 # A 0.3 bundle has a resource root only when the caller names one.
                 resource_dir = root
                 try:
-                    project_root(kb, root)
+                    tracked = tracked_files(kb, root, repository)
                 except ValueError:
                     return unavailable("input.root", "Resource root must hold the bundle.", 2)
             if check_resources:
-                record_located(current, resource_findings(kb, resource_dir, report.resources))
+                record_located(current, resource_findings(kb, resource_dir, report.resources, tracked=tracked))
             if check_excerpts:
                 current = "excerpts"
-                record_located(current, excerpt_findings(kb, resource_dir, report.excerpts))
+                record_located(current, excerpt_findings(kb, resource_dir, report.excerpts, tracked=tracked))
         # The projection is sound once no check found an error of its own, so
         # a warning strict mode raised does not stop SHACL.
         if report.errors == 0 and (project or (shacl and report.open_okf)):

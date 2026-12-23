@@ -701,10 +701,12 @@ files. The person running the checks names the project folder with
 `sources[].resource` path that leaves the bundle root, such as
 `../../../docs/guide.md` in `.lokf/knowledge/guides/build.md`, is then checked
 when it resolves, symbolic links followed, to a file Git tracks inside `DIR`
-or to a folder that holds one. Any other target is an error, whether it exists
-or not. The path resolves as §5.3 says and is never tried from a second
-folder. Other path fields stay inside the bundle root, and without `--root`
-so do these.
+or to a folder that holds one, `DIR` itself included. A value with a trailing
+slash names a folder only. Any other target is an error, whether it exists or
+not. The path resolves as §5.3 says and is never tried from a second folder.
+A pattern, every other path field, and these fields without `--root`, stay
+inside the bundle root. The checks alone read `DIR`: RDF and exports leave the
+path as written.
 
 Older bundles can use the toolkit’s legacy resource root for explicit resource
 and excerpt checks (`--root DIR`, defaulting to the enclosing Git repository or

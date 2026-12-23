@@ -353,8 +353,8 @@ class _Candidate:
         files = self.stage(changes)
         digest = _digest(_json(files).encode())
         report, bundle, graph = _validate_bundle(self.bundle, root=self.root, project=self.project,
-                                                 check_ids=True, check_refs=True, check_resources=True,
-                                                 check_excerpts=True, **self.head.policy)
+                                                 repository=self.head.root, check_ids=True, check_refs=True,
+                                                 check_resources=True, check_excerpts=True, **self.head.policy)
         result = report.as_dict()
         result["source"] = {"kind": "staged", "revision": digest, "reason": None}
         result["policy"] = self.head.policy

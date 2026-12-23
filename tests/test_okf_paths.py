@@ -214,7 +214,61 @@ def test_a_03_resource_root_must_hold_the_bundle_and_a_work_tree(tmp_path, monke
     assert report.outcome == "incomplete"
     assert [d["code"] for d in report.diagnostics] == ["resource.unavailable"] * 2 + ["excerpt.unavailable"] * 2
     assert "not a git repository" in report.diagnostics[0]["message"]
-    assert len(runs) == 2  # once for each pass
+    assert len(runs) == 1  # one listing serves both passes
+
+
+@needs_git
+def test_a_project_path_names_a_folder_by_its_slash_and_may_follow_a_tracked_link(tmp_path):
+    from lokf.validation import validate_bundle
+
+    bundle = project(tmp_path)
+    (tmp_path / "link.md").symlink_to(tmp_path / "docs" / "guide.md")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "link.md"], check=True)
+    passing = ["../../../docs/", "../../..", "../../../link.md"]
+    write(bundle, "guides/build.md", "type: Note\nsources:\n" + "".join(
+        f"  - {{resource: '{value}'}}\n" for value in passing + ["../../../docs/guide.md/"]))
+    report = validate_bundle(bundle, check_resources=True, root=tmp_path)
+    assert [d["field"] for d in report.diagnostics] == ["/sources/3/resource"]
+    assert "names no file Git tracks" in report.diagnostics[0]["message"]
+    assert report.resources["local"] == 4
+
+
+@needs_git
+def test_the_root_may_be_a_folder_of_the_repository_whatever_the_hook_environment(tmp_path, monkeypatch):
+    from lokf.validation import validate_bundle
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    folder = tmp_path / "project"
+    bundle = project(folder, git=False)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "project/docs"], check=True)
+    write(bundle, "build.md", "type: Note\nsources: [{resource: ../../docs/guide.md, excerpt: Run make.}]")
+    # A Git hook names its own repository and index; the listing comes from the root.
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "nowhere"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "nowhere" / "index"))
+    report = validate_bundle(bundle, check_resources=True, check_excerpts=True, root=folder)
+    assert report.outcome == "valid", report.diagnostics
+    assert report.resources["local"] == 1 and report.excerpts["local"] == 1
+
+
+@needs_git
+def test_a_project_path_may_name_a_file_of_a_submodule(tmp_path):
+    from lokf.validation import validate_bundle
+
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    subprocess.run(["git", "init", "-q", str(upstream)], check=True)
+    (upstream / "f.txt").write_text("Run make.\n")
+    subprocess.run(["git", "-C", str(upstream), "add", "f.txt"], check=True)
+    subprocess.run(["git", "-C", str(upstream), "-c", "user.name=t", "-c", "user.email=t@example.org",
+                    "commit", "-qm", "init"], check=True)
+    repo = tmp_path / "repo"
+    bundle = project(repo)
+    subprocess.run(["git", "-C", str(repo), "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+                    str(upstream), "vendor"], check=True)
+    write(bundle, "build.md", "type: Note\nsources: [{resource: ../../vendor/f.txt, excerpt: Run make.}]")
+    report = validate_bundle(bundle, check_resources=True, check_excerpts=True, root=repo)
+    assert report.outcome == "valid", report.diagnostics
+    assert report.excerpts["local"] == 1
 
 
 def test_no_namespace_bundle_supports_shacl_and_multiple_replacements(tmp_path):

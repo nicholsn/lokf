@@ -38,8 +38,9 @@ def project_root(bundle, root) -> Path | None:
     return root
 
 
-def leaving_path(bundle, concept, value: str) -> Path | None:
-    """Where a relative path that leaves the bundle root points, as OKF 0.3 resolves it.
+def leaving_path(bundle, concept, value: str) -> tuple[Path, bool] | None:
+    """Where a relative path that leaves the bundle root points, as OKF 0.3 resolves it,
+    and whether the value names a folder by its trailing slash.
 
     Percent escapes are decoded and dot segments removed; symbolic links are
     not yet followed. None for a path that stays in the bundle or starts at
@@ -54,22 +55,34 @@ def leaving_path(bundle, concept, value: str) -> Path | None:
     name = posixpath.normpath(posixpath.join(posixpath.dirname(concept.concept_id + '.md'), path))
     if name != '..' and not name.startswith('../'):
         return None
-    return Path(os.path.normpath(bundle.root.resolve() / name))
+    return Path(os.path.normpath(bundle.root.resolve() / name)), path.endswith(('/', '/.', '/..'))
+
+
+def tracked_files(bundle, root, repository=None):
+    """The tracked-file index for a 0.3 bundle's checks, or None without a project root.
+
+    *repository* is where Git lists the files when the paths are checked in a
+    copy of it, as the managed writer's staging tree is.
+    """
+    project = project_root(bundle, root)
+    return TrackedFiles(project, repository) if project else None
 
 
 class TrackedFiles:
     """The files Git tracks in a resource root, listed once, on first use."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, repository: Path | None = None):
         self.root = root
+        self.repository = repository or root
         self._names = None
         self._failure = None
 
-    def find(self, target: Path) -> Path | None:
+    def find(self, target: Path, *, folder: bool = False) -> Path | None:
         """*target* with symbolic links followed, when Git tracks it in the root.
 
-        A folder counts when it holds a tracked file. Anything else gives None,
-        whether it exists or not, so a check tells nothing of an untracked file.
+        A folder counts when it holds a tracked file, the root itself included,
+        and is all a *folder* value accepts. Anything else gives None, whether
+        it exists or not, so a check tells nothing of an untracked file.
         """
         try:
             physical = target.resolve()
@@ -77,24 +90,30 @@ class TrackedFiles:
             return None  # A symlink loop.
         if not physical.is_relative_to(self.root):
             return None
+        files, folders = self._listing()
+        name = physical.relative_to(self.root).as_posix()
+        if name in folders and physical.is_dir() or not folder and name in files and physical.is_file():
+            return physical
+        return None
+
+    def _listing(self):
         if self._failure is not None:
-            raise self._failure
+            raise self._failure.with_traceback(None)
         if self._names is None:
+            # The caller's Git environment, as a hook sets it, names another repository.
+            env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
             try:
                 # The repository's own config cannot start an fsmonitor hook.
-                listing = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(self.root), 'ls-files', '-z'],
-                                         capture_output=True, check=True, timeout=60).stdout
+                listing = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(self.repository),
+                                          'ls-files', '-z', '--recurse-submodules'],
+                                         capture_output=True, check=True, timeout=60, env=env).stdout
             except (OSError, subprocess.SubprocessError) as exc:
                 self._failure = exc
                 raise
             files = {os.fsdecode(name) for name in listing.split(b'\0') if name}
             folders = {str(parent) for name in files for parent in PurePosixPath(name).parents}
             self._names = files, folders
-        files, folders = self._names
-        name = physical.relative_to(self.root).as_posix()
-        if name in files and physical.is_file() or name in folders and physical.is_dir():
-            return physical
-        return None
+        return self._names
 
 
 def git_failure(exc) -> str:
@@ -213,16 +232,16 @@ def _inspect_resource(root, path):
     return None
 
 
-def resource_findings(bundle, root: Path | None, stats: dict | None = None):
+def resource_findings(bundle, root: Path | None, stats: dict | None = None, *, tracked: TrackedFiles | None = None):
     """Yield located findings, preserving scope descriptions as warnings.
 
     Source and exclusion values containing whitespace need ./, ../ or an
     absolute path to be unambiguously local. Concept resource values are always identifiers or
-    paths. Resolve symlinks before enforcing containment under the root.
+    paths. Resolve symlinks before enforcing containment under the root. A 0.3
+    bundle's *tracked* index, built once by the caller, serves both passes.
     """
     legacy = legacy_paths(bundle)
-    project = None if legacy else project_root(bundle, root)
-    tracked = TrackedFiles(project) if project else None
+    tracked = None if legacy else tracked or tracked_files(bundle, root)
     root = root.resolve() if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
@@ -257,16 +276,17 @@ def resource_findings(bundle, root: Path | None, stats: dict | None = None):
                 yield 'resource.path', where, pointer, 'ERROR', f'{label} uses a Windows path that cannot be checked on this platform: {value!r}'
                 continue
             # Only a concept's resource and its sources may name a project file.
-            target = (leaving_path(bundle, concept, value) if tracked and kind == 'path'
-                      and (key == 'resource' or key.startswith('sources[')) else None)
-            if target is not None:
+            leaving = (leaving_path(bundle, concept, value) if tracked and kind == 'path'
+                       and (key == 'resource' or key.startswith('sources[')) else None)
+            if leaving is not None:
+                target, folder = leaving
                 try:
-                    if tracked.find(target) is None:
-                        yield 'resource.path', where, pointer, 'ERROR', f'{label} names no file Git tracks in resource root {project}: {value!r}'
+                    if tracked.find(target, folder=folder) is None:
+                        yield 'resource.path', where, pointer, 'ERROR', f'{label} names no file Git tracks in resource root {tracked.repository}: {value!r}'
                 except (OSError, subprocess.SubprocessError) as exc:
                     local -= 1
                     unchecked += 1
-                    yield 'resource.unavailable', where, pointer, 'ERROR', f'{label} cannot list the files Git tracks in {project}: {git_failure(exc)}'
+                    yield 'resource.unavailable', where, pointer, 'ERROR', f'{label} cannot list the files Git tracks in {tracked.repository}: {git_failure(exc)}'
                 continue
             pattern = kind == 'pattern'
             search_root, pattern_value = root, value
