@@ -146,6 +146,18 @@ Optional arguments below show their defaults.
 | `federated_sparql(query, limit=1000)` | SELECT returns up to 1,000 rows, ASK returns a boolean, and CONSTRUCT or DESCRIBE returns up to 2,000 triples as Turtle. Row and triple responses indicate truncation. |
 | `read_document(iri="")` | Markdown, source and trust information. Omit `iri` for the registry index or pass a member's base IRI for its index. |
 
+`read_document` tries the checkout, release zip and `concepts.jsonld` in order.
+Over stdio it can then try the source URL. Over HTTP a miss means no local
+copy was available and the source was not checked. A missing document lets
+the reader try the next copy. A failed read stops the search so an older
+copy cannot hide the problem.
+
+On failure, `error` explains the problem and `code` lets the client act on it.
+Check the IRI for `unknown_member`, `invalid_path` or `not_found`. Check access
+for `permission_denied` and the content for `invalid_utf8`, `too_large` or
+`checksum_mismatch`. Other failures return `read_error`. The server retries
+failed distribution loads on the next request after five minutes.
+
 See the [CLI reference](/reference/cli/#lokf-registry-mcp) for server options
 and the [bundle MCP server](/toolkit/mcp/) for tools that work on a single local bundle.
 
