@@ -141,10 +141,21 @@ Optional arguments below show their defaults.
 | Tool and arguments | Result |
 | --- | --- |
 | `resolve_iri(iri)` | The owning member, concept ID, resolution method and source URL. Includes concept metadata and trust when available offline. |
-| `neighbors(iri, depth=1, limit=200)` | Incoming and outgoing triples with their asserting graph, a count and a truncation flag. Maximum depth is 3 hops and maximum result size is 2,000 triples. |
-| `subgraph(iris, depth=1, limit=200, format="trig")` | The neighborhood of an array of IRIs using the same bounds. `trig` and `nquads` retain the graph names. `turtle` returns a single graph. |
-| `federated_sparql(query, limit=1000)` | SELECT returns up to 1,000 rows, ASK returns a boolean, and CONSTRUCT or DESCRIBE returns up to 2,000 triples as Turtle. Row and triple responses indicate truncation. |
+| `neighbors(iri, depth=1, limit=200, max_bytes=null)` | Incoming and outgoing triples with their asserting graph, a count and a truncation flag. Maximum depth is 3 hops. |
+| `subgraph(iris, depth=1, limit=200, format="trig", max_bytes=null)` | The neighborhood of an array of IRIs using the same bounds. `trig` and `nquads` retain the graph names. `turtle` returns a single graph. |
+| `federated_sparql(query, limit=null, max_bytes=null)` | SELECT returns rows, ASK returns a boolean, and CONSTRUCT or DESCRIBE returns triples as Turtle. Row and triple responses indicate truncation. |
 | `read_document(iri="")` | Markdown, source and trust information. Omit `iri` for the registry index or pass a member's base IRI for its index. |
+
+The [MCP read limits](/toolkit/mcp/#read-limits) apply on both transports.
+Set `--max-rows` for SELECT (default 1,000) and `--max-triples` for graph
+queries and walks (default 2,000). A subgraph accepts up to 2,000 starting
+IRIs regardless of the result limit.
+Walks report the effective `depth` in hops. If the requested depth, result
+count or byte budget cuts a walk, `truncated` is true and `reason` indicates
+`depth`, `limit` or `bytes`. For Turtle and TriG, `staging` indicates that the
+distinct RDF terms reached the temporary storage limit. A query's optional
+`limit` caps rows or triples. Live queries and walks have no continuation.
+Use the snapshot reader for pinned queries and retained SELECT pages.
 
 `read_document` tries the checkout, release zip and `concepts.jsonld` in order.
 Over stdio it can then try the source URL. Over HTTP a miss means no local

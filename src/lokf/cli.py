@@ -903,9 +903,24 @@ _REQUEST_BYTES = typer.Option(
     None, "--max-request-bytes", min=1, callback=_request_bytes,
     help="Limit each HTTP request body, including JSON framing (default 4 MiB).",
 )
+_RESPONSE_BYTES = typer.Option(
+    None, "--max-response-bytes", min=1024,
+    help="Limit encoded MCP read results on stdio and HTTP (default 2 MiB).",
+)
+_MAX_ROWS = typer.Option(
+    None, "--max-rows", min=1, help="Limit SELECT rows or concepts per response (default 1000).",
+)
+_MAX_TRIPLES = typer.Option(
+    None, "--max-triples", min=1, help="Limit triples per graph response (default 2000).",
+)
 
 
-def _run_mcp(server, port, max_request_bytes):
+def _run_mcp(server, port, max_request_bytes, max_response_bytes, max_rows=None, max_triples=None):
+    from lokf import mcp_pages as pages
+
+    server.max_response_bytes = max_response_bytes or pages.RESPONSE_BYTES
+    server.max_rows = max_rows or pages.ROWS_MAX
+    server.max_triples = max_triples or pages.TRIPLES_MAX
     if port is None:
         server.run(transport="stdio")
         return
@@ -931,6 +946,9 @@ def _run_mcp(server, port, max_request_bytes):
 def mcp(
     http_port: Optional[int] = _HTTP_PORT,
     max_request_bytes: Optional[int] = _REQUEST_BYTES,
+    max_response_bytes: Optional[int] = _RESPONSE_BYTES,
+    max_rows: Optional[int] = _MAX_ROWS,
+    max_triples: Optional[int] = _MAX_TRIPLES,
     bundle: Optional[Path] = typer.Option(None, "--bundle", exists=True, file_okay=False,
                                           help="The single read-only bundle to expose over HTTP."),
     root: Optional[Path] = typer.Option(None, "--root", exists=True, file_okay=False,
@@ -950,7 +968,7 @@ def mcp(
         except Exception as exc:
             _err(f"cannot serve bundle: {exc}")
             raise typer.Exit(1)
-    _run_mcp(server, http_port, max_request_bytes)
+    _run_mcp(server, http_port, max_request_bytes, max_response_bytes, max_rows, max_triples)
 
 
 def mcp_main() -> None:
@@ -984,6 +1002,9 @@ def snapshot_mcp(
     store: Path = typer.Option(..., "--store", exists=True, dir_okay=False, help="Snapshot store to read."),
     http_port: Optional[int] = _HTTP_PORT,
     max_request_bytes: Optional[int] = _REQUEST_BYTES,
+    max_response_bytes: Optional[int] = _RESPONSE_BYTES,
+    max_rows: Optional[int] = _MAX_ROWS,
+    max_triples: Optional[int] = _MAX_TRIPLES,
 ) -> None:
     """Serve captured documents, graphs and vocabularies over read-only MCP."""
     import sqlite3
@@ -994,7 +1015,7 @@ def snapshot_mcp(
     except (ValueError, OSError, sqlite3.Error) as exc:
         _err(f"cannot open snapshot store: {exc}")
         raise typer.Exit(1)
-    _run_mcp(build_server(reader), http_port, max_request_bytes)
+    _run_mcp(build_server(reader), http_port, max_request_bytes, max_response_bytes, max_rows, max_triples)
 
 
 # ---------------------------------------------------------------------------
@@ -1086,6 +1107,7 @@ def managed_mcp(
     writer: str = typer.Option(..., "--writer"),
     http_port: Optional[int] = _HTTP_PORT,
     max_request_bytes: Optional[int] = _REQUEST_BYTES,
+    max_response_bytes: Optional[int] = _RESPONSE_BYTES,
 ) -> None:
     """Serve managed authoring over MCP with a host-assigned writer identity."""
     from lokf.authoring import ManagedBundle, build_server
@@ -1095,7 +1117,7 @@ def managed_mcp(
     except Exception as exc:
         _err(str(exc))
         raise typer.Exit(1)
-    _run_mcp(server, http_port, max_request_bytes)
+    _run_mcp(server, http_port, max_request_bytes, max_response_bytes)
 
 
 # ---------------------------------------------------------------------------
@@ -1443,6 +1465,9 @@ def registry_mcp(
     ),
     http_port: Optional[int] = _HTTP_PORT,
     max_request_bytes: Optional[int] = _REQUEST_BYTES,
+    max_response_bytes: Optional[int] = _RESPONSE_BYTES,
+    max_rows: Optional[int] = _MAX_ROWS,
+    max_triples: Optional[int] = _MAX_TRIPLES,
 ) -> None:
     """Run the lokf-registry MCP server over the federation (SPEC §11.4)."""
     import signal
@@ -1460,7 +1485,7 @@ def registry_mcp(
     previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         _err(f"lokf-registry: {len(store)} quads from {quads or registry}; five tools; {transport}")
-        _run_mcp(build_server(tools), http_port, max_request_bytes)
+        _run_mcp(build_server(tools), http_port, max_request_bytes, max_response_bytes, max_rows, max_triples)
     finally:
         signal.signal(signal.SIGTERM, previous)
         tools.close()

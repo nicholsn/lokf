@@ -12,6 +12,7 @@ so nothing here prints; diagnostics go to stderr.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import partial
 import hashlib
 import http.client
 import itertools
@@ -29,12 +30,14 @@ import zlib
 
 import pyoxigraph as ox
 
-#: Walk and answer bounds: a neighbourhood is at most DEPTH_MAX hops and
-#: LIMIT_MAX triples (LIMIT_DEFAULT unless asked), a SELECT at most ROWS_MAX rows.
+from lokf import mcp_pages as pages
+
+#: Defaults for neighbourhood walks and SELECT results.
 DEPTH_MAX = 3
 LIMIT_DEFAULT = 200
-LIMIT_MAX = 2000
-ROWS_MAX = 1000
+#: The input cap on starting IRIs stays fixed when the output limit changes.
+LIMIT_MAX = pages.TRIPLES_MAX
+ROWS_MAX = pages.ROWS_MAX
 #: The largest Markdown document from any source.
 DOCUMENT_MAX_BYTES = 5 * 1024 * 1024
 #: How long a member's archive or concepts.jsonld that could not be fetched
@@ -95,8 +98,8 @@ def _term(t) -> dict:
     return {"value": t.value, "kind": "literal"}
 
 
-def _graph(q) -> str | None:
-    return q.graph_name.value if isinstance(q.graph_name, ox.NamedNode) else None
+def _graph(name) -> str | None:
+    return name.value if isinstance(name, ox.NamedNode) else None
 
 
 def _safe_name(concept_id: str) -> str | None:
@@ -377,21 +380,18 @@ class RegistryTools:
         return out
 
     # -- the walk -----------------------------------------------------------
-    def _around(self, iris: list[str], depth: int, limit: int):
+    def _around(self, iris: list[str], depth: int):
         """The quads within *depth* hops of *iris*, in and out, across every
-        graph, at most *limit* of them, and whether the limit cut the walk.
+        graph, in discovery order.
 
         A blank node is part of what it hangs from (a source, a verified event,
         a reified relation), so it is described in the hop that reaches it
         rather than costing one. A class is not expanded: every concept of
         that type hangs on it. Raises ``ValueError`` for a malformed IRI.
         """
-        depth = max(1, min(int(depth), DEPTH_MAX))
-        limit = max(1, min(int(limit), LIMIT_MAX))
         raw = self.store.store
         frontier = [ox.NamedNode(iri) for iri in iris]
         seen: set = set(frontier)
-        quads: dict = {}
         for _ in range(depth):
             nxt: list = []
             stack = list(frontier)
@@ -401,11 +401,7 @@ class RegistryTools:
                     raw.quads_for_pattern(node, None, None, None),
                     raw.quads_for_pattern(None, None, node, None),
                 ):
-                    if q in quads:
-                        continue
-                    if len(quads) >= limit:
-                        return list(quads), True
-                    quads[q] = None
+                    yield q
                     if q.predicate.value == _RDF_TYPE:
                         continue
                     for t in (q.subject, q.object):
@@ -414,7 +410,29 @@ class RegistryTools:
                         seen.add(t)
                         (stack if isinstance(t, ox.BlankNode) else nxt).append(t)
             frontier = nxt
-        return list(quads), False
+
+    def _walk(self, iris, depth, limit, max_bytes, render, *, prefixes=None):
+        cap = pages.budget(max_bytes)
+        hops = max(1, min(depth, DEPTH_MAX))
+        if len(iris) > LIMIT_MAX:
+            return {"error": f"Use at most {LIMIT_MAX} starting IRIs"}
+        try:
+            quads = self._around(iris, hops)
+            count = pages.read_limits.get().triples(limit)
+            batch, cut = pages.take_graph(quads, count, cap, compact=prefixes is not None)
+        except ValueError as exc:
+            return {"error": f"not an absolute IRI: {exc}"}
+
+        def answer(quads, reason, prefixes=prefixes):
+            if depth != hops and not reason:
+                reason = "depth"
+            data = {**render(quads, prefixes, cap), "depth": hops, "count": len(quads), "truncated": bool(reason)}
+            if reason:
+                data["reason"] = reason
+            return data
+
+        fallback = partial(answer, prefixes=None) if prefixes else None
+        return pages.fit(batch, cut, answer, cap, fallback=fallback)
 
     # -- tools --------------------------------------------------------------
     def resolve_iri(self, iri: str) -> dict:
@@ -446,54 +464,43 @@ class RegistryTools:
                     }
         return out
 
-    def neighbors(self, iri: str, depth: int = 1, limit: int = LIMIT_DEFAULT) -> dict:
-        """The triples around an IRI, in and out, across every member's graph,
-        each with the graph that asserted it: {iri, triples: [{graph, subject,
-        predicate, object: {value, kind}}], count, truncated}. depth is at most
-        3 hops and limit at most 2000 triples; truncated says the limit cut it."""
-        try:
-            quads, truncated = self._around([iri], depth, limit)
-        except ValueError as exc:
-            return {"error": f"not an absolute IRI: {exc}"}
-        return {
-            "iri": iri, "count": len(quads), "truncated": truncated,
-            "triples": [
-                {"graph": _graph(q), "subject": _term(q.subject)["value"],
-                 "predicate": q.predicate.value, "object": _term(q.object)}
-                for q in quads
-            ],
-        }
+    def neighbors(self, iri: str, depth: int = 1, limit: int = LIMIT_DEFAULT,
+                  max_bytes: int | None = None) -> dict:
+        """Incoming and outgoing triples with their asserting graph. Reports the
+        effective depth (1–3 hops), count and whether depth, triple count
+        or the response budget cut the walk."""
+        def render(quads, prefixes, cap):
+            return {"iri": iri, "triples": [
+                {"graph": _graph(graph), "subject": _term(subject)["value"],
+                 "predicate": predicate.value, "object": _term(obj)}
+                for subject, predicate, obj, graph in quads
+            ]}
+
+        return self._walk([iri], depth, limit, max_bytes, render)
 
     def subgraph(
-        self, iris: list[str], depth: int = 1, limit: int = LIMIT_DEFAULT, format: str = "trig"
+        self, iris: list[str], depth: int = 1, limit: int = LIMIT_DEFAULT, format: str = "trig",
+        max_bytes: int | None = None,
     ) -> dict:
-        """The neighbourhood of one or more IRIs as RDF: {format, rdf, count,
-        truncated}. trig and nquads keep each triple's graph; turtle flattens
-        them. Bounded as neighbors is."""
+        """The neighbourhood of one or more IRIs as RDF. trig and nquads keep
+        each triple's graph; turtle flattens them. Bounded as neighbors is."""
         formats = {"trig": ox.RdfFormat.TRIG, "nquads": ox.RdfFormat.N_QUADS,
                    "turtle": ox.RdfFormat.TURTLE}
         if format not in formats:
             return {"error": f"format must be one of {', '.join(formats)}"}
-        try:
-            quads, truncated = self._around(list(iris), depth, limit)
-        except ValueError as exc:
-            return {"error": f"not an absolute IRI: {exc}"}
-        if format == "turtle":
-            data = ox.serialize([ox.Triple(q.subject, q.predicate, q.object) for q in quads],
-                                format=formats[format], prefixes=self.store.prefixes)
-        else:
-            data = ox.serialize(ox.Dataset(quads), format=formats[format],
-                                prefixes=self.store.prefixes if format == "trig" else None)
-        return {"format": format, "count": len(quads), "truncated": truncated,
-                "rdf": data.decode("utf-8")}
 
-    def federated_sparql(self, query: str, limit: int = ROWS_MAX) -> dict:
-        """SPARQL over the union of every member's graph, the schema prefixes
-        preset; GRAPH ?g binds the asserting member's base_iri. SELECT gives
-        {columns, rows, truncated} with at most limit rows (1000 at most); ASK
-        {boolean}; CONSTRUCT or DESCRIBE {turtle, count, truncated} with at
-        most 2000 triples. SERVICE is refused, as ``lokf serve`` refuses it."""
-        return query_registry(self.store, query, limit)
+        def render(quads, prefixes, cap):
+            rdf = pages.serialize_graph(quads, formats[format], prefixes, cap)
+            return {"format": format, "rdf": rdf}
+
+        prefixes = None if format == "nquads" else self.store.prefixes
+        return self._walk(iris, depth, limit, max_bytes, render, prefixes=prefixes)
+
+    def federated_sparql(self, query: str, limit: int | None = None, max_bytes: int | None = None) -> dict:
+        """Query the union. GRAPH ?g binds the asserting member's base_iri.
+        SELECT returns rows and CONSTRUCT/DESCRIBE returns Turtle within the
+        server limits. Check truncated. ASK returns a boolean. No SERVICE."""
+        return query_registry(self.store, query, limit, max_bytes)
 
     def read_document(self, iri: str = "") -> dict:
         """Omit the IRI for the registry index or pass a member's base_iri for
@@ -529,38 +536,16 @@ class RegistryTools:
                 "read_from": where, "markdown": text, "trust": summary}
 
 
-def query_registry(store, query: str, limit: int = ROWS_MAX) -> dict:
+def query_registry(store, query: str, limit: int | None = None, max_bytes: int | None = None) -> dict:
     """Run a bounded SELECT, ASK or graph query over a registry store."""
-    limit = max(1, min(int(limit), ROWS_MAX))
-    try:
-        # The answer's own type says what the query was, however its
-        # prologue is laid out.
-        result = store.query(query)
-        if isinstance(result, ox.QueryTriples):
-            triples = list(itertools.islice(result, LIMIT_MAX + 1))
-            data = ox.serialize(triples[:LIMIT_MAX], format=ox.RdfFormat.TURTLE,
-                                prefixes=store.prefixes)
-            return {"turtle": data.decode("utf-8"), "count": min(len(triples), LIMIT_MAX),
-                    "truncated": len(triples) > LIMIT_MAX}
-        if isinstance(result, ox.QueryBoolean):
-            return {"boolean": bool(result)}
-        columns = [v.value for v in result.variables]
-        rows = [
-            {c: (s[c].value if s[c] is not None else None) for c in columns}
-            for s in itertools.islice(result, limit + 1)
-        ]
-        return {"columns": columns, "rows": rows[:limit], "truncated": len(rows) > limit}
-    except Exception as exc:  # noqa: BLE001 — the engine's message is the answer
-        return {"error": f"query failed: {exc}"}
+    return pages.query_page(store, query, limit, max_bytes)
 
 
 def build_server(tools: RegistryTools):
     """An MCPServer named ``lokf-registry`` serving *tools*, the index as its instructions."""
-    from mcp.server.mcpserver import MCPServer
+    from lokf.mcp_server import ReadServer, _version
 
-    from lokf.mcp_server import _version
-
-    server = MCPServer(
+    server = ReadServer(
         "lokf-registry", instructions=_PREAMBLE + "\n\n" + tools.index, version=_version()
     )
     for fn in (tools.resolve_iri, tools.neighbors, tools.subgraph, tools.federated_sparql):

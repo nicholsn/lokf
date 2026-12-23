@@ -62,8 +62,9 @@ arguments below show their defaults.
 | Tool and arguments | Result |
 | --- | --- |
 | `list_concepts(bundle)` | One row per concept with `concept_id`, `type`, `title`, `iri`, lifecycle `status` and `trust_tier`. |
+| `list_concepts_page(bundle, limit=200, cursor=null, max_bytes=null)` | A page of `concepts` in bundle order, the input `revision` and a continuation when more are available. |
 | `describe_concept(bundle, concept_id)` | IRI, type, title, Markdown body, frontmatter, trust summary and Turtle projection. For an Attested Computation, `computation` also gives the definition and its eligibility for runtime attestation. |
-| `sparql_query(bundle, query)` | SELECT returns `columns` and `rows`, ASK returns `boolean`, and CONSTRUCT or DESCRIBE returns `turtle`. Schema prefixes are preset. |
+| `sparql_query(bundle, query, limit=null, max_bytes=null)` | SELECT returns `columns` and `rows`, ASK returns `boolean`, and CONSTRUCT or DESCRIBE returns `turtle`. Schema prefixes are preset. |
 | `convert(source, format="ttl")` | A concept file or bundle as RDF, with `format` and `rdf`. Formats include `ttl`, `nt`, `jsonld`, `xml`, `n3` and `trig`. |
 | `propose_relations(bundle, min_confidence=0.0, apply=false, schema=null)` | Typed relations suggested from prose links, with confidence and rationale. With `apply=true`, writes accepted proposals to frontmatter and reports `applied` for each row. |
 | `get_vocabulary(all=false, bundle=null, schema=null, include_metadata=false)` | Class CURIEs and relation rows. Use `all=true` for the manifest of classes, slots and enums. |
@@ -71,6 +72,63 @@ arguments below show their defaults.
 | `bundle_summary(bundle)` | Concept, triple and relation-edge counts, counts by type and trust tier, and a stale-concept count. |
 
 To query several bundles together, use the [registry MCP server](/toolkit/registry/#for-agents).
+
+## Read limits
+
+Each server limits a read to **2 MiB** by default. Set `--max-response-bytes`
+on stdio or HTTP to change it. Tools with `max_bytes` let the caller request
+a smaller budget. The minimum for either setting is 1,024 bytes. The budget
+covers the UTF-8 JSON tool result, including text, structured content,
+escaping and cursors. Leave room for any client framing or re-encoding.
+The HTTP request limit is separate.
+
+The toolkit, registry and snapshot servers also accept two count limits.
+`--max-rows` caps SELECT rows and concept listings at **1,000** per response
+by default. `--max-triples` caps CONSTRUCT, DESCRIBE and registry walks at
+**2,000** triples by default. Both settings take positive integers. A tool's
+`limit` can request fewer items. Listings and walks that default to 200
+items need an explicit `limit` for larger pages. The byte limit still applies.
+
+```bash
+lokf mcp --max-rows 2500 --max-triples 5000 --max-response-bytes 8388608
+```
+
+`list_concepts` returns the whole index or an error. For large indexes, call
+`list_concepts_page` with the same bundle and pass each `next_cursor` back as
+`cursor`. Each call scans the Markdown again to check the revision. If an
+edit invalidates the cursor, restart the listing. The first page checks the
+whole index and identifies invalid UTF-8 or frontmatter by relative path.
+If an input is unavailable, check file access and retry.
+
+`sparql_query` fails on an oversized answer by default. Pass `limit` or `max_bytes`
+to accept a preview. The tool limit applies after any SPARQL LIMIT and
+OFFSET. ASK always returns a single boolean.
+
+For listings, previews and retained pages, check the following fields.
+
+- `truncated: false` means the result is complete.
+- With `next_cursor`, the result continues. Repeat the original selection
+  on the same server, passing the token as `cursor`. The string `"null"`,
+  an invalid or expired cursor, and selectors unsupported by the tool give
+  an error. Omit optional selectors to use their defaults.
+- With `truncated: true` and no cursor, the result is incomplete. Check
+  `reason` and narrow the request. Live graph queries and walks stop here.
+
+`bytes` refers to the encoded result and `limit` to a row or triple
+count. For Turtle and TriG, `staging` means the distinct RDF terms
+exceeded the temporary storage budget (2 MiB or the effective response
+limit, whichever is larger). Repeated terms count once. For a paginated
+SELECT, `retention` means the reader could not keep the complete answer.
+These reasons remain visible even if the preview also has to shrink to fit.
+
+If even one item cannot fit, the tool returns an error. Indivisible reads
+such as vocabulary, conversion and snapshot manifests also fail if too large.
+Validation can return fewer diagnostics while preserving the verdict,
+`diagnostic_count` and `omitted`. The read ceiling excludes managed writes
+and operation recovery receipts.
+
+Response bounds control what reaches the client. Graph construction, query
+evaluation and source reads can still require substantial time and memory.
 
 ## Streamable HTTP
 
@@ -151,8 +209,32 @@ Capture prints a JSON receipt. Call `get_snapshot()` to discover the current hea
 | --- | --- |
 | `get_snapshot` | `{"snapshot": "sha256:…"}` returns the members, each bundle revision, its schema revision and projection profile. |
 | `federated_sparql` | `{"snapshot": "sha256:…", "query": "SELECT ?g ?s WHERE { GRAPH ?g { ?s a lokf:Metric } }"}` returns the graph IRI and subject. |
+| `read_document_chunk` | Use the same selectors as `read_document`, optionally with `max_bytes`. Returns a slice of `markdown` with the full document digest. |
 | `read_document` | `{"snapshot": "sha256:…", "member": "<graph IRI>", "iri": "<subject IRI>"}` returns the captured Markdown and its byte digest. Use `"path": "metrics/revenue.md"` to select a file by name. |
 | `get_vocabulary` | `{"snapshot": "sha256:…", "member": "<graph IRI>"}` returns the captured vocabulary and schema import metadata. |
+
+For a long document, concatenate the chunks in order. Each covers UTF-8
+bytes from `offset` up to but excluding `end`. Check the final length against
+`total_bytes` and the digest against `sha256`. Continue with the same
+`snapshot`, member and path or IRI even if the head advances.
+
+For SELECT, set `paginate` to retain one answer. For example, start with
+
+```json
+{"snapshot": "sha256:…", "query": "SELECT ?s WHERE { ?s a schema:Person }", "paginate": true, "limit": 50}
+```
+
+On the next call send the identical query, the returned `snapshot` and
+`next_cursor` as `cursor`. You may change `limit` or `max_bytes`. This reads
+the original rows in order, even for computed values such as UUIDs. A
+reader keeps up to 16 answers for five minutes, with at most 10,000 rows
+per answer and 8 MiB of encoded rows and columns in total. Older answers
+can be evicted early. Restart after expiry, eviction or a server restart.
+Raising `--max-rows` leaves these retention limits unchanged. An answer
+too large to retain can still fit in one response. If it needs another
+page, the reader returns a preview with `reason: "retention"` and no cursor.
+Graph queries return a complete Turtle serialization of the selected triples
+and have no continuation.
 
 A single-member snapshot supplies the member by default. Omitting `snapshot` resolves the head once for that call. A missing revision, member or document produces an error. Run the capture command again to adopt edits. A running server sees the new head on its next unpinned read. Earlier revisions remain readable after a restart or removal of the source checkout.
 

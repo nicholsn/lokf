@@ -522,13 +522,12 @@ class ManagedBundle:
 
 def build_server(bundle: ManagedBundle):
     """Serve one writer's publication, proposal, mutation and recovery tools over MCP."""
-    from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
-    from lokf.mcp_server import _version
+    from lokf.mcp_server import ReadServer, _version
 
     bundle.get_publication()
-    server = MCPServer("lokf-authoring", version=_version(), instructions=(
+    server = ReadServer("lokf-authoring", version=_version(), instructions=(
         "Use get_publication to obtain the expected generation and a snapshot for the snapshot "
         "reader. Submit a complete batch with a fresh operation ID. After an interrupted reply "
         "inspect that ID or repeat exactly the same request."

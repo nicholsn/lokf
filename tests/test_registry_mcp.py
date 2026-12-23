@@ -77,7 +77,10 @@ def test_neighbors_carry_the_asserting_graph(tools):
 
 def test_neighbors_are_bounded(tools):
     n = tools.neighbors(A + "x", depth=99, limit=1)
-    assert n["count"] == 1 and n["truncated"]
+    assert n["count"] == 1 and n["truncated"] and n["depth"] == 3
+    assert tools.neighbors(A + "x", max_bytes=1024)["reason"] == "bytes"
+    deep = tools.subgraph([A + "x"], depth=4)
+    assert deep["depth"] == 3 and deep["truncated"] and deep["reason"] == "depth"
 
 
 def test_subgraph_keeps_graph_names_unless_turtle(tools):
