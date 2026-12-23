@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import pathlib
+from urllib.error import HTTPError
 import zipfile
 
 import pytest
@@ -101,6 +102,43 @@ def test_read_document_from_checkout_and_archive(tools):
     json.dumps([a, b])  # results go over the wire as JSON
 
 
+def test_only_a_missing_document_falls_back(tools, tmp_path, monkeypatch):
+    entry = tools.registry.repos[1]
+    entry.path = str(tmp_path / "b")
+    path = tmp_path / "b" / "y.md"
+    path.unlink()
+    monkeypatch.setattr("lokf.registry.open_url", lambda *a, **kw: pytest.fail("unexpected fetch"))
+    assert tools.read_document(B + "y")["read_from"] == "archive"
+
+    path.write_bytes(b"\xff")
+    assert tools.read_document(B + "y")["code"] == "invalid_utf8"
+    assert tools.resolve_iri(B + "y")["concept"] is None
+
+    def denied(*args, **kwargs):
+        raise PermissionError(str(path))
+
+    monkeypatch.setattr(pathlib.Path, "read_text", denied)
+    error = tools.read_document(B + "y")
+    assert error["code"] == "permission_denied" and str(path) not in str(error)
+
+
+def test_failed_distribution_keeps_its_error_until_retry(tools, tmp_path, monkeypatch):
+    entry = tools.registry.repos[1]
+    concepts = tmp_path / "concepts.jsonld"
+    concepts.write_text(json.dumps({"@graph": [{"id": B + "other", "body": "Found"}]}))
+    entry.distribution["concepts"] = str(concepts)
+    checksum = entry.checksum
+    entry.checksum = "sha256:" + "0" * 64
+    monkeypatch.setattr("lokf.registry.open_url", lambda *a, **kw: pytest.fail("unexpected fetch"))
+    failure = tools.read_document(B + "other")
+    assert failure["code"] == "checksum_mismatch"
+    entry.checksum = checksum
+    assert tools.read_document(B + "other") == failure
+    monkeypatch.setattr("lokf.registry_mcp.RETRY_SECONDS", 0)
+    assert tools.read_document(B + "z")["read_from"] == "archive"
+    assert tools.read_document(B + "other")["read_from"] == "concepts.jsonld"
+
+
 def test_read_document_stays_inside_the_bundle(tools):
     assert "inside its bundle" in tools.read_document(A + "../b/y")["error"]
     assert "error" in tools.read_document("https://elsewhere.example/q")
@@ -120,23 +158,26 @@ def test_a_malformed_iri_is_an_error_answer(tools):
 
 def test_an_oversized_archive_member_is_not_read(tools, monkeypatch):
     monkeypatch.setattr("lokf.registry_mcp.DOCUMENT_MAX_BYTES", 10)
-    assert "error" in tools.read_document(B + "z")
+    assert tools.read_document(B + "z")["code"] == "too_large"
 
 
-def test_live_fetch_quotes_the_concept_id(tools, monkeypatch):
+@pytest.mark.parametrize(("status", "code"), [(404, "not_found"), (403, "permission_denied"), (503, "read_error")])
+def test_live_fetch_quotes_the_concept_id_and_reports_failures(tools, monkeypatch, status, code):
     seen = []
 
     def fake_urlopen(url, timeout):
         seen.append(url)
-        raise OSError("offline")
+        raise HTTPError(url, status, "private details", {}, None)
 
     monkeypatch.setattr("lokf.registry.open_url", fake_urlopen)
     tools.registry.repos[1].distribution = {}  # no zip, so the chain reaches the source
-    tools.read_document(B + "a b?c")
+    error = tools.read_document(B + "a b?c")
+    assert error["code"] == code and "private details" not in str(error)
     assert seen == ["https://b.example/src/a%20b%3Fc.md"]
 
 
 def test_offline_registry_reads_local_distributions_only(tools, monkeypatch):
+    tools.registry.repos[0].path = None
     tools.registry.repos[0].distribution = {"archive": A + "release.zip", "concepts": A + "concepts.jsonld"}
     tools.registry.repos[0].source_base = A
     monkeypatch.setattr("lokf.registry.open_url", lambda *a, **kw: pytest.fail("unexpected fetch"))
@@ -144,7 +185,9 @@ def test_offline_registry_reads_local_distributions_only(tools, monkeypatch):
     try:
         doc = offline.read_document(B + "y")
         assert doc["read_from"] == "archive" and "distribution" not in doc["owner"]
-        assert "error" in offline.read_document(A + "missing")
+        miss = offline.read_document(A + "missing")
+        assert miss["code"] == "not_found"
+        assert "no local copy" in miss["error"] and "source was not checked" in miss["error"]
     finally:
         offline.close()
 
@@ -221,7 +264,7 @@ def test_concepts_document_obeys_response_size_bound(tools, monkeypatch):
     entry.source_base = ''
     monkeypatch.setattr('lokf.registry_mcp.DOCUMENT_MAX_BYTES', 100)
     monkeypatch.setattr(tools, '_concepts_doc', lambda e: {B + 'y': {'id': B + 'y', 'body': 'x' * 101}})
-    assert 'error' in tools.read_document(B + 'y')
+    assert tools.read_document(B + 'y')['code'] == 'too_large'
 
 
 def test_local_symlink_loop_is_an_error_answer(tools, tmp_path):
@@ -229,7 +272,7 @@ def test_local_symlink_loop_is_an_error_answer(tools, tmp_path):
     assert 'error' in tools.read_document(A + 'loop')
 
 
-def test_registry_mcp_over_stdio(tools):
+def test_registry_mcp_over_stdio(tools, tmp_path):
     import os
     import sys
     from mcp import ClientSession, StdioServerParameters
@@ -247,9 +290,13 @@ def test_registry_mcp_over_stdio(tools):
                 assert initialized.server_info.name == 'lokf-registry'
                 listed = await session.list_tools()
                 assert len(listed.tools) == 5
+                assert "live" in next(t for t in listed.tools if t.name == "read_document").description
                 document = await session.call_tool('read_document', {'iri': A + 'x'})
                 assert not document.is_error
                 assert any('# x' in c.text for c in document.content if hasattr(c, 'text'))
+                (tmp_path / "a" / "x.md").write_bytes(b"\xff")
+                bad = await session.call_tool("read_document", {"iri": A + "x"})
+                assert json.loads(bad.content[0].text)["code"] == "invalid_utf8"
                 query = await session.call_tool('federated_sparql', {'query': 'ASK { ?s ?p ?o }'})
                 assert not query.is_error
                 assert any('true' in c.text.lower() for c in query.content if hasattr(c, 'text'))
