@@ -49,7 +49,9 @@ def test_registry_revisions_over_stdio(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             await client.initialize()
             tools = (await client.list_tools()).tools
-            assert {t.name for t in tools} == {"get_snapshot", "read_document", "get_vocabulary", "federated_sparql"}
+            assert {t.name for t in tools} == {
+                "get_snapshot", "read_document", "read_document_chunk", "get_vocabulary", "federated_sparql",
+            }
             assert all(t.annotations.read_only_hint for t in tools)
 
             async def call(name, **args):
@@ -71,6 +73,13 @@ def test_registry_revisions_over_stdio(tmp_path):
             assert first["members"][1] == second["members"][1] and first["members"][0] != second["members"][0]
             await check(second, "v3")
             await check(first, "v2", snapshot=old)
+            page = await call("federated_sparql", query=QUERY, snapshot=old, limit=1, paginate=True)
+            for args in ({"cursor": "null", "snapshot": old}, {"snapshot": "null"},
+                         {"next_cursor": page["next_cursor"], "snapshot": old}):
+                reply = await client.call_tool("federated_sparql", {"query": QUERY, **args})
+                assert reply.is_error
+            last = await call("federated_sparql", query=QUERY, snapshot=old, cursor=page["next_cursor"])
+            assert last["snapshot"] == old and last["rows"] == [{"g": B, "title": "stable"}]
             shutil.rmtree(b)
             with pytest.raises(ValueError, match="Member unavailable"):
                 capture_snapshot(registry.path, store)
@@ -350,3 +359,191 @@ def test_indexless_okf_snapshot_uses_bundle_directory_and_skips_hidden_documents
     for name in (".private.md", "alias.md", "index.md"):
         with pytest.raises(ValueError, match="Document unavailable"):
             reader.read_document(path=name)
+
+
+def test_snapshot_server_can_raise_both_page_limits(tmp_path):
+    store = tmp_path / "store.sqlite"
+    capture_snapshot(bundle(tmp_path / "kb", A, "First"), store)
+
+    async def run():
+        params = StdioServerParameters(command=sys.executable, args=[
+            "-m", "lokf.cli", "snapshot", "mcp", "--store", str(store), "--max-rows", "1001", "--max-triples", "2001",
+        ])
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+            await client.initialize()
+            where = " WHERE { VALUES ?n { " + " ".join(map(str, range(2002))) + " } }"
+            args = {"query": "SELECT ?n" + where, "paginate": True, "limit": 5000}
+            page = (await client.call_tool("federated_sparql", args)).structured_content
+            assert len(page["rows"]) == 1001
+            args.update(snapshot=page["snapshot"], cursor=page["next_cursor"])
+            last = (await client.call_tool("federated_sparql", args)).structured_content
+            assert len(last["rows"]) == 1001 and not last["truncated"]
+            graph = {"query": "CONSTRUCT { <urn:s> <urn:p> ?n }" + where}
+            result = (await client.call_tool("federated_sparql", graph)).structured_content
+            assert result["count"] == 2001 and result["reason"] == "limit"
+
+    asyncio.run(run())
+
+
+def test_chunk_boundaries_and_new_head_over_stdio(tmp_path):
+    kb = bundle(tmp_path / "kb", A, "First")
+    note = kb / "note.md"
+    original = note.read_bytes() + ('🌵"\\\r\n' * 300).encode()
+    note.write_bytes(original)
+    store = tmp_path / "store.sqlite"
+    first = capture_snapshot(kb, store)["snapshot"]
+
+    async def run():
+        params = StdioServerParameters(command=sys.executable, args=[
+            "-m", "lokf.cli", "snapshot", "mcp", "--store", str(store), "--max-response-bytes", "4096",
+        ])
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+            await client.initialize()
+            reply = await client.call_tool("read_document", {"path": "note.md"})
+            assert reply.is_error and "read_document_chunk" in reply.content[0].text
+
+            async def chunk(**args):
+                result = await client.call_tool("read_document_chunk", {"path": "note.md", **args})
+                size = len(result.model_dump_json(by_alias=True, exclude_none=True).encode())
+                assert size <= min(args.get("max_bytes", 4096), 4096)
+                return result
+
+            assert (await chunk(path="x" * 2000, max_bytes=1024.0)).is_error
+            page = (await chunk(max_bytes=2048)).structured_content
+            token = page["next_cursor"]
+            note.write_text("changed")
+            second = capture_snapshot(kb, store)["snapshot"]
+            assert (await chunk(cursor=token)).is_error
+            assert (await chunk(cursor=token, snapshot=second)).is_error
+            assert (await chunk(cursor=token, snapshot=first, member=A)).is_error
+
+            data = b""
+            while True:
+                assert page["snapshot"] == first and page["offset"] == len(data)
+                assert page["sha256"] == "sha256:" + sha256(original).hexdigest()
+                assert page["total_bytes"] == len(original) and page["end"] > page["offset"]
+                data += page["markdown"].encode()
+                assert page["end"] == len(data)
+                if not page["truncated"]:
+                    break
+                page = (await chunk(snapshot=first, cursor=page["next_cursor"])).structured_content
+            assert data == original and "next_cursor" not in page
+    asyncio.run(run())
+
+
+def test_chunks_reuse_verified_bytes_but_fresh_reads_check_storage(tmp_path, monkeypatch):
+    from lokf import snapshots
+
+    kb = bundle(tmp_path / "source", A, "First")
+    original = (kb / "note.md").read_bytes() + b"x" * 8192
+    (kb / "note.md").write_bytes(original)
+    store = tmp_path / "store.sqlite"
+    pin = capture_snapshot(kb, store)["snapshot"]
+    reader = SnapshotReader(store)
+    digest = snapshots._digest
+    checks = []
+
+    def count(data):
+        if data == original:
+            checks.append(len(data))
+        return digest(data)
+
+    monkeypatch.setattr(snapshots, "_digest", count)
+    first = reader.read_document_chunk("note.md", snapshot=pin, max_bytes=2048)
+    page = first
+    chunks = [first["markdown"]]
+    while page["truncated"]:
+        page = reader.read_document_chunk("note.md", snapshot=pin, cursor=page["next_cursor"], max_bytes=2048)
+        chunks.append(page["markdown"])
+    assert len(chunks) > 2 and "".join(chunks).encode() == original
+    assert checks == [len(original)]
+    with sqlite3.connect(store) as db:
+        db.execute("UPDATE blobs SET markdown=? WHERE digest=?", (b"damaged", first["sha256"]))
+    with pytest.raises(ValueError, match="digest mismatch"):
+        reader.read_document_chunk("note.md", snapshot=pin)
+    with sqlite3.connect(store) as db:
+        db.execute("DELETE FROM documents WHERE path='note.md'")
+    with pytest.raises(ValueError, match="unavailable"):
+        reader.read_document_chunk("note.md", snapshot=pin, cursor=first["next_cursor"])
+
+
+def test_graph_budget_includes_the_snapshot_and_both_copies(tmp_path):
+    store = tmp_path / "store.sqlite"
+    capture_snapshot(bundle(tmp_path / "kb", A, "First"), store)
+    reader = SnapshotReader(store)
+    query = "CONSTRUCT { <urn:s> <urn:p> ?n } WHERE { VALUES ?n {1 2} }"
+    for cap in (1024, 2048):
+        graph = reader.federated_sparql(query, max_bytes=cap)
+        assert graph["count"] == 2 and not graph["truncated"]
+
+
+def test_retained_page_can_resume_while_another_graph_loads(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store = tmp_path / "store.sqlite"
+    kb = bundle(tmp_path / "kb", A, "First")
+    pin = capture_snapshot(kb, store)["snapshot"]
+    reader = SnapshotReader(store)
+    query = "SELECT ?x WHERE { VALUES ?x {1 2} } ORDER BY ?x"
+    page = reader.federated_sparql(query, pin, limit=1, paginate=True)
+    (kb / "other.md").write_text("---\ntype: Person\ntitle: Second\n---\n")
+    capture_snapshot(kb, store)
+    loading, resume = Event(), Event()
+    load = reader._load_graph
+
+    def pause(db, manifest):
+        loading.set()
+        assert resume.wait(30)
+        return load(db, manifest)
+
+    monkeypatch.setattr(reader, "_load_graph", pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        other = pool.submit(reader.federated_sparql, "ASK {}")
+        try:
+            assert loading.wait(10)
+            last = pool.submit(reader.federated_sparql, query, pin, cursor=page["next_cursor"])
+            assert last.result(timeout=5)["rows"] == [{"x": "2"}]
+        finally:
+            resume.set()
+        assert other.result()["snapshot"] != pin
+
+
+def test_byte_fitting_preserves_the_reason_select_cannot_resume(tmp_path, monkeypatch):
+    store = tmp_path / "store.sqlite"
+    capture_snapshot(bundle(tmp_path / "kb", A, "First"), store)
+    reader = SnapshotReader(store)
+    monkeypatch.setattr(reader._pages, "max_rows", 30)
+    query = "SELECT ?x WHERE { VALUES ?x { " + "1 " * 31 + "} }"
+    # A complete response needs no space in the continuation cache.
+    full = reader.federated_sparql(query, paginate=True)
+    assert len(full["rows"]) == 31 and not full["truncated"]
+    page = reader.federated_sparql(query, paginate=True, max_bytes=1024)
+    assert 0 < len(page["rows"]) < 30 and page["truncated"]
+    assert page["reason"] == "retention" and "next_cursor" not in page
+
+
+def test_select_cursor_retains_one_answer_and_expires(tmp_path, monkeypatch):
+    from lokf.store import GraphStore
+
+    store = tmp_path / "store.sqlite"
+    pin = capture_snapshot(bundle(tmp_path / "kb", A, "First"), store)["snapshot"]
+    reader = SnapshotReader(store)
+    query = "SELECT ?n ?missing (UUID() AS ?u) WHERE { VALUES ?n {1 1 1 2 3} } ORDER BY ?n LIMIT 3 OFFSET 1"
+    first = reader.federated_sparql(query, pin, limit=1, paginate=True)
+    assert first["truncated"] and first["rows"][0]["missing"] is None
+    token = first["next_cursor"]
+    first["columns"].clear()
+    monkeypatch.setattr(GraphStore, "query", lambda *a: pytest.fail("Replayed query"))
+    last = reader.federated_sparql(query, pin, cursor=token)
+    assert last["columns"] == ["n", "missing", "u"]
+    assert not last["truncated"] and "next_cursor" not in last
+    assert [row["n"] for row in last["rows"]] == ["1", "2"]
+    assert last == reader.federated_sparql(query, pin, cursor=token)
+    with pytest.raises(ValueError, match="cursor"):
+        reader.federated_sparql(query + " ", pin, cursor=token)
+    with pytest.raises(ValueError, match="unavailable"):
+        SnapshotReader(store).federated_sparql(query, pin, cursor=token)
+    monkeypatch.setattr("lokf.mcp_pages.monotonic", lambda: float("inf"))
+    with pytest.raises(ValueError, match="unavailable"):
+        reader.federated_sparql(query, pin, cursor=token)

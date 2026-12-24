@@ -15,6 +15,9 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Added
 
+- MCP servers can limit response bytes, rows and triples on stdio and HTTP.
+  Page through concept indexes, retained Markdown and snapshot SELECT
+  answers. Query previews and registry walks report incomplete results.
 - The toolkit, registry, snapshot reader and managed writer can serve
   Streamable HTTP on loopback behind an authenticated proxy. Use
   `--http-port` to opt in. The HTTP toolkit reads one configured bundle.

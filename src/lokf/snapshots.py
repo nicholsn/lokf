@@ -1,6 +1,7 @@
 """Capture immutable bundle and federation reads in an operator-owned SQLite file."""
 from __future__ import annotations
 
+from codecs import utf_8_decode
 from collections import deque
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -18,10 +19,10 @@ from threading import Lock
 import pyoxigraph as ox
 from typing_extensions import TypedDict
 
-from lokf import rdf
+from lokf import mcp_pages as pages, rdf
 from lokf.model import RESERVED, _load_bundle_files, bundle_markdown_files
 from lokf.registry import _sha256, has_bundle, load_tree
-from lokf.registry_mcp import DOCUMENT_MAX_BYTES, ROWS_MAX, query_registry
+from lokf.registry_mcp import DOCUMENT_MAX_BYTES
 from lokf.schema import _PinnedProject, vocabulary
 from lokf.store import GraphStore
 
@@ -416,6 +417,9 @@ class SnapshotReader:
         self._graph_row = None
         self._graph = None
         self._graph_lock = Lock()
+        self._pages = pages.SelectPages()
+        # One immutable (digest, bytes) pair per reader, at most DOCUMENT_MAX_BYTES.
+        self._chunk_cache = (None, None)
 
     @contextmanager
     def _connection(self):
@@ -460,11 +464,12 @@ class SnapshotReader:
             return row[0], members[base]
         raise SnapshotLookupError(f"Member unavailable in this snapshot: {base!r}; select a base_iri from get_snapshot")
 
-    def read_document(self, path: str | None = None, member: str | None = None,
-                      snapshot: str | None = None, iri: str | None = None) -> DocumentRead:
-        """Read captured Markdown by bundle-relative path or graph IRI. Select a federation member by base IRI."""
+    def _document(self, path, member, snapshot, iri, *, resume=False):
         if (path is None) == (iri is None):
             raise SnapshotLookupError("Specify either a document path or an IRI")
+        # Take one reference to the pair so a competing reader can replace it
+        # without changing these bytes. Fresh reads always verify storage.
+        cached_digest, cached_bytes = self._chunk_cache if resume else (None, None)
         with self._connection() as db:
             revision, key = self._select(db, snapshot, member)
             if iri is not None:
@@ -473,15 +478,53 @@ class SnapshotReader:
                 if len(matches) > 1:
                     raise SnapshotLookupError(f"Multiple documents declare {iri!r}; select a document path")
                 path = matches[0][0] if matches else None
-            row = db.execute("SELECT path, digest, markdown FROM documents JOIN blobs USING (digest) "
-                             "WHERE member=? AND path=?", (key, path)).fetchone()
+            # Recheck membership and blob existence even on a hit. SQLite's
+            # lazy CASE skips loading the BLOB when we have its verified bytes.
+            row = db.execute("SELECT path, digest, CASE WHEN digest=? THEN NULL ELSE markdown END "
+                             "FROM documents JOIN blobs USING (digest) WHERE member=? AND path=?",
+                             (cached_digest, key, path)).fetchone()
         if row is None:
             raise SnapshotLookupError(f"Document unavailable in this snapshot: {iri or path!r}")
         name, digest, markdown = row
-        if _digest(markdown) != digest:
+        if digest == cached_digest:
+            markdown = cached_bytes
+        elif _digest(markdown) != digest:
             raise SnapshotLookupError(f"Stored Markdown digest mismatch: {name}")
-        return {"snapshot": revision, "member_revision": key, "path": name,
-                "sha256": digest, "markdown": markdown.decode("utf-8")}
+        return {"snapshot": revision, "member_revision": key, "path": name, "sha256": digest}, markdown
+
+    def read_document(self, path: str | None = None, member: str | None = None,
+                      snapshot: str | None = None, iri: str | None = None) -> DocumentRead:
+        """Read captured Markdown by bundle-relative path or graph IRI. Use read_document_chunk for large files."""
+        info, markdown = self._document(path, member, snapshot, iri)
+        return {**info, "markdown": markdown.decode("utf-8")}
+
+    def read_document_chunk(self, path: str | None = None, member: str | None = None,
+                            snapshot: str | None = None, iri: str | None = None,
+                            cursor: str | None = None, max_bytes: int | None = None) -> dict[str, object]:
+        """Read a UTF-8 Markdown range [offset, end) in bytes. Repeat the same
+        selectors with the returned snapshot and next_cursor as cursor. sha256
+        covers the whole document. max_bytes limits the encoded tool result."""
+        cap = pages.budget(max_bytes)
+        if cursor is not None and snapshot is None:
+            raise pages.PageError("Pass the original snapshot with the cursor.")
+        info, markdown = self._document(path, member, snapshot, iri, resume=cursor is not None)
+        scope = ("document", info, member, path, iri)
+        start = pages.position(cursor, scope)
+        # Two copies (text and structured). A partial final code point
+        # belongs to the next page. The stored document is valid UTF-8.
+        text, _ = utf_8_decode(markdown[start:start + cap // 2])
+
+        def render(part, end):
+            data = {**info, "markdown": part, "offset": start, "end": end,
+                    "total_bytes": len(markdown), "truncated": end < len(markdown)}
+            if data["truncated"]:
+                data["next_cursor"] = pages.cursor(scope, end)
+            return data
+
+        page = pages.fit_text(text, start, render, cap)
+        if page["truncated"] and len(markdown) <= DOCUMENT_MAX_BYTES:
+            self._chunk_cache = (info["sha256"], markdown)
+        return page
 
     def get_vocabulary(self, member: str | None = None, snapshot: str | None = None) -> VocabularyRead:
         """Read the retained schema metadata and vocabulary manifest of one member."""
@@ -518,25 +561,37 @@ class SnapshotReader:
         return GraphStore(cache, union=True, prefixes={name: next(iter(uris)) for name, uris in namespaces.items()
                                                       if len(uris) == 1})
 
-    def federated_sparql(self, query: str, snapshot: str | None = None, limit: int = ROWS_MAX) -> dict[str, object]:
-        """Query the selected snapshot. GRAPH ?g identifies the asserting bundle's base IRI."""
+    def federated_sparql(self, query: str, snapshot: str | None = None, limit: int | None = None,
+                         max_bytes: int | None = None, paginate: bool = False,
+                         cursor: str | None = None) -> dict[str, object]:
+        """Query a snapshot. GRAPH ?g identifies the asserting bundle's base IRI.
+        Set paginate for a retained SELECT. Pass next_cursor as cursor with
+        the identical query and snapshot. Truncation without a cursor is final."""
+        if cursor is not None:
+            if snapshot is None:
+                raise pages.PageError("Pass the original snapshot with the cursor.")
+            # Verify the pin on a fresh connection. A retained answer needs
+            # no graph, even while another reader loads a different snapshot.
+            self.get_snapshot(snapshot)
+            return pages.query_page(None, query, limit, max_bytes, snapshot=snapshot,
+                                    pages=self._pages, token=cursor)
         with self._graph_lock, self._connection() as db:
             row = self._snapshot_row(db, snapshot)
             if row != self._graph_row:
                 self._graph = self._load_graph(db, self._manifest(row))
                 self._graph_row = row
             graph = self._graph
-        return {"snapshot": row[0], **query_registry(graph, query, limit)}
+        return pages.query_page(graph, query, limit, max_bytes, snapshot=row[0],
+                                pages=self._pages if paginate else None)
 
 
 def build_server(reader: SnapshotReader):
     """Expose retained snapshots through read-only MCP tools."""
-    from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
-    from lokf.mcp_server import _version
+    from lokf.mcp_server import ReadServer, _version
 
-    server = MCPServer("lokf-snapshots", version=_version(), instructions=(
+    server = ReadServer("lokf-snapshots", version=_version(), instructions=(
         "Call get_snapshot to resolve the head and discover member base IRIs. Pass its snapshot "
         "to every read in a task. The graph, Markdown and vocabulary come from the same capture. "
         "Cited resources and remote URLs are references; their contents are outside this capture."
@@ -547,10 +602,11 @@ def build_server(reader: SnapshotReader):
         def call(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
-            except SnapshotLookupError as exc:
+            except (SnapshotLookupError, pages.PageError) as exc:
                 raise ToolError(str(exc)) from exc
         server.tool(annotations=ToolAnnotations(read_only_hint=True))(call)
 
-    for fn in (reader.get_snapshot, reader.read_document, reader.get_vocabulary, reader.federated_sparql):
+    for fn in (reader.get_snapshot, reader.read_document, reader.read_document_chunk,
+               reader.get_vocabulary, reader.federated_sparql):
         expose(fn)
     return server

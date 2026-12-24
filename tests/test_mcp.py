@@ -9,6 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import pathlib
+import shutil
+
+from mcp.server.mcpserver.exceptions import ToolError
+import pytest
 
 import lokf.mcp_server as mcp
 
@@ -16,6 +20,7 @@ BUNDLE = str(pathlib.Path(__file__).resolve().parents[1] / "examples" / "acme-kn
 
 TOOL_NAMES = {
     "list_concepts",
+    "list_concepts_page",
     "describe_concept",
     "sparql_query",
     "convert",
@@ -93,11 +98,70 @@ def test_sparql_ask():
 
 
 def test_sparql_construct():
+    from rdflib import Graph
+
     result = mcp.sparql_query(
         BUNDLE, "CONSTRUCT { ?s a lokf:Metric } WHERE { ?s a lokf:Metric }"
     )
     assert "turtle" in result
     assert result["turtle"].strip()
+    query = "CONSTRUCT { <urn:s> <urn:p> ?n } WHERE { VALUES ?n { 1 2 } }"
+    page = mcp.sparql_query(BUNDLE, query, limit=1, max_bytes=1024)
+    assert page["truncated"] and len(Graph().parse(data=page["turtle"], format="turtle")) == 1
+    # Turtle writes the repeated predicate once. The expanded triples exceed 1 KiB.
+    query = query.replace("1 2", " ".join(map(str, range(30))))
+    page = mcp.sparql_query(BUNDLE, query, max_bytes=1024)
+    assert not page["truncated"] and len(Graph().parse(data=page["turtle"], format="turtle")) == 30
+
+
+def test_complete_toolkit_graph_has_stable_blank_nodes_and_order():
+    from rdflib import Graph
+
+    query = "CONSTRUCT { <urn:s> <urn:p> _:b . _:b <urn:v> ?v } WHERE { VALUES ?v { 1 2 } }"
+    first = mcp.sparql_query(BUNDLE, query)["turtle"]
+    assert len(Graph().parse(data=first, format="turtle")) == 4
+    assert mcp.sparql_query(BUNDLE, query)["turtle"] == first
+    second = mcp.sparql_query(BUNDLE, query.replace("1 2", "2 1"), limit=4)
+    assert not second["truncated"] and second["turtle"] == first
+
+
+def test_compact_graph_reuses_long_terms_and_reports_staging_limit(monkeypatch):
+    from rdflib import Graph
+    from lokf import mcp_pages
+
+    subject = "urn:" + "s" * 1100
+    values = " ".join(map(str, range(2000)))
+    query = f"CONSTRUCT {{ <{subject}> <urn:p> ?x }} WHERE {{ VALUES ?x {{ {values} }} }}"
+    result = mcp.sparql_query(BUNDLE, query)
+    assert len(Graph().parse(data=result["turtle"], format="turtle")) == 2000
+
+    monkeypatch.setattr(mcp_pages, "GRAPH_TERM_BYTES", 4096)
+    page = mcp.sparql_query(BUNDLE, query, max_bytes=2048)
+    assert page["truncated"] and page["reason"] == "staging" and 0 < page["count"] < 2000
+
+
+def test_cursor_offset_checks_the_format_before_scanning_the_index():
+    from lokf import mcp_pages as pages
+
+    last = 10**16 - 1
+    token = pages.cursor("index", last)
+    assert pages.position(token, "index") == last
+    for bad in (pages.cursor("index", last + 1), token[:-1], token + "0", "0" + pages.cursor("index", 1)):
+        with pytest.raises(pages.PageError, match="Invalid cursor"):
+            pages.offset(bad)
+
+
+def test_index_reports_unavailable_files_without_exposing_server_paths(tmp_path, monkeypatch):
+    note = tmp_path / "note.md"
+    note.write_text("---\ntype: Person\n---\n")
+
+    def denied(path):
+        raise PermissionError(str(path))
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", denied)
+    with pytest.raises(ToolError, match="unavailable") as error:
+        mcp.list_concepts_page(str(tmp_path))
+    assert str(tmp_path) not in str(error.value)
 
 
 def test_sparql_error():
@@ -127,6 +191,16 @@ def test_propose_relations():
             "rationale",
         } <= set(row)
         assert "applied" not in row
+
+
+def test_oversized_proposal_receipt_leaves_files_untouched(tmp_path, monkeypatch):
+    kb = shutil.copytree(BUNDLE, tmp_path / "kb")
+    shutil.copyfile(kb / "glossary/active-user.md", kb / "glossary/second-user.md")
+    before = {path: path.read_bytes() for path in kb.rglob("*.md")}
+    monkeypatch.setattr(mcp.server, "max_response_bytes", 1024)
+    with pytest.raises(ToolError, match="budget"):
+        asyncio.run(mcp.server.call_tool("propose_relations", {"bundle": str(kb), "apply": True}))
+    assert all(path.read_bytes() == data for path, data in before.items())
 
 
 def test_get_vocabulary():
@@ -179,3 +253,35 @@ def test_validate_bundle_keeps_max_diagnostics_in_its_positional_slot(tmp_path):
     result = mcp.validate_bundle(str(tmp_path), None, False, False, False, False, False, None, 1)
     assert result["outcome"] == "valid"
     assert result["diagnostic_count"] == 2 and len(result["diagnostics"]) == 1
+
+
+def test_sparql_bounds_and_legacy_answers():
+    query = "SELECT ?x WHERE { VALUES ?x { " + "1 " * 1001 + "} }"
+    assert "error" in mcp.sparql_query(BUNDLE, query)
+    preview = mcp.sparql_query(BUNDLE, query, limit=5000)
+    assert len(preview["rows"]) == 1000 and preview["truncated"] and "next_cursor" not in preview
+    empty = mcp.sparql_query(BUNDLE, "SELECT ?x WHERE { FILTER(false) }")
+    assert empty == {"columns": ["x"], "rows": []}
+    assert "error" in mcp.sparql_query(BUNDLE, "SELECT * WHERE { SERVICE <http://example.org> {} }")
+
+
+def test_sparql_measures_the_encoded_result():
+    async def run():
+        big = "🌵" * 300
+        query = f'SELECT ?x WHERE {{ VALUES ?x {{ "{big}" }} }}'
+
+        async def read(cap):
+            result = await mcp.server.call_tool("sparql_query", {"bundle": BUNDLE, "query": query, "max_bytes": cap})
+            size = len(result.model_dump_json(by_alias=True, exclude_none=True).encode())
+            assert size <= cap
+            return json.loads(result.content[0].text), size
+
+        full, size = await read(4096)
+        assert not full["truncated"] and await read(size) == (full, size)
+        with pytest.raises(ToolError, match="budget"):
+            await read(size - 1)
+        query = f'SELECT ?x WHERE {{ VALUES ?x {{ "end" "{big}" }} }} ORDER BY STRLEN(?x)'
+        partial, _ = await read(1024)
+        assert partial["rows"] == [{"x": "end"}] and partial["reason"] == "bytes"
+
+    asyncio.run(run())

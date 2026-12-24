@@ -77,7 +77,7 @@ def test_http_toolkit_is_bound_and_read_only(bundle, tmp_path):
 
     async def run():
         async with endpoint("mcp", "--bundle", bundle) as (client, name, tools, url):
-            assert name == "lokf" and len(tools) == 8
+            assert name == "lokf" and len(tools) == 9
             assert (await call(client, "bundle_summary", bundle="."))["concept_count"] == 1
             doc = await call(client, "describe_concept", bundle=".", concept_id="note")
             assert doc["turtle"] == (await call(client, "convert", source="note.md"))["rdf"]
@@ -145,8 +145,13 @@ def test_http_registry(bundle, tmp_path):
     reg.save()
 
     async def run():
-        async with endpoint("registry", "mcp", "--registry", reg.path) as (client, name, tools, _):
+        async with endpoint("registry", "mcp", "--registry", reg.path, "--max-triples", 1) as (client, name, tools, _):
             assert name == "lokf-registry" and len(tools) == 5
+            walk = await call(client, "subgraph", iris=[BASE, BASE + "note"], limit=100)
+            assert walk["count"] == 1 and walk["reason"] == "limit"
+            for selector in ({"snapshot": "old"}, {"cursor": "previous"}, {"paginate": True}):
+                reply = await client.call_tool("federated_sparql", {"query": "ASK {}", **selector})
+                assert reply.is_error and "Unsupported" in reply.content[0].text
             description = next(t for t in (await client.list_tools()).tools if t.name == "read_document").description
             assert "no local copy" in description and "source URL was not checked" in description
             assert (await call(client, "read_document", iri=BASE + "note"))["markdown"] == NOTE
@@ -200,5 +205,59 @@ def test_http_writer_recovery_and_independent_snapshot_reader(bundle, tmp_path):
             for pin, expected in [(first["snapshot"], NOTE), (receipt["snapshot"], updated)]:
                 doc = await call(client, "read_document", snapshot=pin, path="note.md")
                 assert doc["markdown"] == expected
+
+    asyncio.run(run())
+
+
+def test_http_read_limit_and_live_index_cursor(bundle):
+    (bundle / "0-prose.md").write_text("Plain Markdown with no concept")
+    (bundle / "5-prose.md").write_text("Another page of prose")
+    for i in range(8):
+        (bundle / f"{i}.md").write_text(NOTE)
+
+    async def run():
+        async with endpoint("mcp", "--bundle", bundle, "--max-response-bytes", "2048", "--max-rows", 2) as (client, *_):
+            async def read(tool, **args):
+                result = await client.call_tool(tool, {"bundle": ".", **args})
+                size = len(result.model_dump_json(by_alias=True, exclude_none=True).encode())
+                assert size <= min(2048, args.get("max_bytes", 2048))
+                return result
+
+            assert (await read("list_concepts")).is_error
+            assert (await read("get_vocabulary")).is_error
+            (bundle / "log.md").write_text("## 2026-01-01\n" * 10)
+            report = (await read("validate_bundle", strict=True)).structured_content
+            assert report["outcome"] == "invalid" and report["omitted"] > 0
+            assert report["diagnostic_count"] == len(report["diagnostics"]) + report["omitted"]
+            first = (await read("list_concepts_page", max_bytes=65536)).structured_content
+            assert len(first["concepts"]) == 2
+            names, page = [], first
+            while True:
+                names.extend(item["concept_id"] for item in page["concepts"])
+                if not page["truncated"]:
+                    assert "next_cursor" not in page
+                    break
+                assert len(names) <= 9 and page["concepts"]
+                page = (await read("list_concepts_page", cursor=page["next_cursor"],
+                                   max_bytes=1400)).structured_content
+                assert page["revision"] == first["revision"]
+            assert names == [str(i) for i in range(8)] + ["note"]
+
+            for filename in ("0.md", f"{len(first['concepts'])}.md", "note.md"):
+                (bundle / filename).write_bytes(b"\xff")
+                stale = await read("list_concepts_page", cursor=first["next_cursor"])
+                assert stale.is_error and "stale" in stale.content[0].text
+                broken = await read("list_concepts_page")
+                message = broken.content[0].text
+                assert broken.is_error and "UTF-8" in message and filename in message and str(bundle) not in message
+                (bundle / filename).write_text(NOTE)
+            (bundle / "0.md").write_bytes(NOTE.replace("\n", "\r\n").encode())
+            assert (await read("list_concepts_page", cursor=first["next_cursor"])).is_error
+            (bundle / "0.md").write_text(NOTE)
+            (bundle / "note.md").write_text(NOTE + "New body")
+            stale = await read("list_concepts_page", cursor=first["next_cursor"])
+            assert stale.is_error and "stale" in stale.content[0].text
+            assert (await read("list_concepts_page", cursor="bad")).is_error
+            assert (await read("describe_concept", concept_id="x" * 3000)).is_error
 
     asyncio.run(run())
