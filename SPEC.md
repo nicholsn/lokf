@@ -986,7 +986,7 @@ versions to `"0.3"` in the root index.
 When only `lokf_version: "0.3"` is present, the toolkit applies OKF 0.3
 reading rules. An explicit `okf_version` selects the upstream version.
 
-The LinkML schema and the `lokf` package carry their own version (currently 0.12.0).
+The LinkML schema and the `lokf` package carry their own version (currently 0.13.0).
 
 A domain vocabulary (§6.2) versions on its own track and pins the `lokf.yaml`
 it imports; adding one changes neither the bundle nor its `lokf_version`.
