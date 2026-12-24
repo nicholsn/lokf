@@ -13,6 +13,8 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-24
+
 ### Added
 
 - MCP servers can limit response bytes, rows and triples on stdio and HTTP.
@@ -537,7 +539,8 @@ via `lokf validate --schema`.
 [#78]: https://github.com/nicholsn/lokf/pull/78
 [#79]: https://github.com/nicholsn/lokf/pull/79
 [#80]: https://github.com/nicholsn/lokf/pull/80
-[Unreleased]: https://github.com/nicholsn/lokf/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/nicholsn/lokf/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/nicholsn/lokf/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/nicholsn/lokf/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/nicholsn/lokf/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nicholsn/lokf/compare/v0.9.0...v0.10.0
