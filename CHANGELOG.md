@@ -13,6 +13,11 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- Require pyoxigraph 0.5.12 or later, which groups SPARQL arithmetic from
+  the left. 0.5.11 and older read `10 - 6 + 1` as `10 - (6 + 1)`.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

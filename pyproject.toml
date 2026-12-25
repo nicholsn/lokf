@@ -33,7 +33,8 @@ dependencies = [
     "jsonschema>=4.18",
     "typer>=0.15",
     "typing-extensions>=4.0",
-    "pyoxigraph>=0.5.4",
+    # 0.5.11 and older read the SPARQL `a - b + c` as `a - (b + c)`.
+    "pyoxigraph>=0.5.12",
     # 2.0 treats optional receipt fields as required, even after a successful write.
     "mcp>=2.1",
     "pydantic>=2",
