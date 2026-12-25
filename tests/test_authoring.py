@@ -250,7 +250,7 @@ def test_recheck_project_evidence_and_policy_before_commit(source, tmp_path, mon
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_the_writer_checks_a_03_bundles_project_files_against_git(source, tmp_path):
+def test_the_writer_checks_a_03_bundles_project_files_against_git(source, tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     source = source.rename(project / "kb")
@@ -272,6 +272,24 @@ def test_the_writer_checks_a_03_bundles_project_files_against_git(source, tmp_pa
     assert receipt["outcome"] == "invalid"
     messages = [d["message"] for d in receipt["validation"]["diagnostics"]]
     assert any(f"names no file Git tracks in resource root {project}" in m for m in messages), messages
+    # Evidence Git stops tracking after validation is not published either.
+    validate = authoring._validate_bundle
+
+    def interrupt(*args, **kwargs):
+        result = validate(*args, **kwargs)
+        assert result[0].outcome == "valid"
+        subprocess.run(["git", "-C", str(project), "rm", "-q", "--cached", "evidence.txt"], check=True)
+        return result
+
+    monkeypatch.setattr(authoring, "_validate_bundle", interrupt)
+    retitled = {"op": "update", "path": "class.md", "markdown": (source / "class.md").read_text()
+                .replace("Course", "Courses")}
+    receipt = writer.apply_changes(init["generation"], "untracked-late", [retitled])
+    assert receipt["outcome"] == "rejected" and "changed during staging" in receipt["error"]
+    assert SnapshotReader(store).get_snapshot()["snapshot"] == init["snapshot"]
+    monkeypatch.undo()
+    subprocess.run(["git", "-C", str(project), "add", "evidence.txt"], check=True)
+    assert writer.apply_changes(init["generation"], "tracked-again", [retitled])["outcome"] == "published"
 
 
 def test_process_exit_before_during_and_after_publication(writer):

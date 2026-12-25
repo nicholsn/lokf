@@ -197,6 +197,16 @@ def test_only_a_resource_or_source_leaves_the_bundle(tmp_path):
     assert findings == ["computation", "executor.resource", "attester.resource", "exclusions[0].resource"]
 
 
+def test_an_unrelated_root_is_reported_before_schema_warnings(tmp_path):
+    from lokf.validation import validate_bundle
+
+    bundle = project(tmp_path, git=False)
+    write(bundle, "c.md", "type: Note\nsources: [{excerpt: no resource}]")  # an incomplete entry: a warning
+    report = validate_bundle(bundle, check_resources=True, root=tmp_path / "docs", max_diagnostics=1)
+    assert report.exit_code == 2 and [d["code"] for d in report.diagnostics] == ["input.root"]
+    assert report.checks["input"] == "unavailable" and report.checks["resources"] == "skipped"
+
+
 def test_a_03_resource_root_must_hold_the_bundle_and_a_work_tree(tmp_path, monkeypatch):
     from lokf.validation import validate_bundle
 
@@ -231,6 +241,57 @@ def test_a_project_path_names_a_folder_by_its_slash_and_may_follow_a_tracked_lin
     assert [d["field"] for d in report.diagnostics] == ["/sources/3/resource"]
     assert "names no file Git tracks" in report.diagnostics[0]["message"]
     assert report.resources["local"] == 4
+
+
+@needs_git
+def test_a_folder_counts_when_a_tracked_file_under_it_exists(tmp_path):
+    from lokf.validation import validate_bundle
+
+    bundle = project(tmp_path)
+    write(bundle, "build.md", "type: Note\nsources: [{resource: ../../docs/}, {resource: ../..}]")
+    guide = tmp_path / "docs" / "guide.md"
+    guide.unlink()  # Git lists the file until the deletion is staged.
+    report = validate_bundle(bundle, check_resources=True, root=tmp_path)
+    assert [d["field"] for d in report.diagnostics] == ["/sources/0/resource", "/sources/1/resource"]
+    assert all("names no file Git tracks" in d["message"] for d in report.diagnostics)
+    guide.write_text("Run make.\n")
+    assert validate_bundle(bundle, check_resources=True, root=tmp_path).outcome == "valid"
+
+
+@needs_git
+def test_a_project_path_is_spelled_as_its_folder_lists_it(tmp_path):
+    from lokf.validation import validate_bundle
+
+    bundle = project(tmp_path)
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "AGENTS.md").write_text("Run make.\n")
+    (tmp_path / "web" / "CLAUDE.md").symlink_to("AGENTS.md")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "web"], check=True)
+    write(bundle, "build.md", "type: Note\nsources:\n"
+          "  - {resource: ../../web/CLAUDE.md, excerpt: Run make.}\n"
+          "  - {resource: ../../web/claude.md, excerpt: Run make.}\n")
+    report = validate_bundle(bundle, check_resources=True, check_excerpts=True, root=tmp_path)
+    # A case-insensitive file system would follow the link under the second spelling too.
+    assert [d["field"] for d in report.diagnostics] == ["/sources/1/resource", "/sources/1/excerpt"]
+    assert all("names no file Git tracks" in d["message"] for d in report.diagnostics)
+    assert report.resources["local"] == 2
+
+
+def test_both_check_apis_default_the_root(tmp_path):
+    (tmp_path / ".git").mkdir()  # the default legacy root is the enclosing repository
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("Run make.\n")
+    legacy = tmp_path / "legacy"
+    write(legacy, "c.md", "type: Note\nsources: [{resource: docs/guide.md, excerpt: Run make.}]")
+    b = load_bundle(legacy)
+    assert list(check_resources(b, None)) == [] and list(check_excerpts(b, None)) == []
+    current = tmp_path / "current"
+    write(current, "index.md", 'okf_version: "0.3"')
+    write(current, "c.md", "type: Note\nsources: [{resource: ../docs/guide.md, excerpt: Run make.}]")
+    b = load_bundle(current)
+    for findings in (check_resources(b, None), check_excerpts(b, None)):
+        (severity, message), = findings
+        assert severity == "ERROR" and f"outside resource root {current}" in message
 
 
 @needs_git

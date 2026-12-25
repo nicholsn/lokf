@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
 from tempfile import TemporaryDirectory
 from typing import Literal
 from uuid import uuid4
@@ -28,6 +29,7 @@ from lokf.model import RESERVED, bundle_markdown_files, load_bundle
 from lokf.parse import read_markdown, split_frontmatter
 from lokf.propose import _rt_yaml, proposal_row, propose
 from lokf.registry_mcp import DOCUMENT_MAX_BYTES
+from lokf.resources import TrackedFiles
 from lokf.schema import _PinnedProject, vocabulary
 from lokf.snapshots import _digest, _json
 from lokf.validation import _bounded, _validate_bundle
@@ -304,6 +306,8 @@ class _Candidate:
         self.head = head
         self.root = directory
         self.bundle = directory / head.source.relative_to(head.root)
+        # A 0.3 bundle's paths that leave it are checked against the files Git tracks in the source tree.
+        self.tracked = TrackedFiles(directory, head.root)
         self.skip_markdown = None if initial else head.source
         self.previous = None
         self.bundle.mkdir(exist_ok=True, parents=True)
@@ -353,7 +357,7 @@ class _Candidate:
         files = self.stage(changes)
         digest = _digest(_json(files).encode())
         report, bundle, graph = _validate_bundle(self.bundle, root=self.root, project=self.project,
-                                                 repository=self.head.root, check_ids=True, check_refs=True,
+                                                 tracked=self.tracked, check_ids=True, check_refs=True,
                                                  check_resources=True, check_excerpts=True, **self.head.policy)
         result = report.as_dict()
         result["source"] = {"kind": "staged", "revision": digest, "reason": None}
@@ -376,8 +380,10 @@ class _Candidate:
         snapshots._store_member(db, self.bundle, store.stat(), self.member)
         try:
             changed = (_tree(self.head.root, skip_markdown=self.skip_markdown) != self.resources
-                       or not self.project.unchanged())
-        except OSError as exc:
+                       or not self.project.unchanged()
+                       # Git must still track the evidence the candidate's paths left the bundle for.
+                       or self.tracked.listed and TrackedFiles(self.head.root).names() != self.tracked.names())
+        except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError("A required input became unavailable during staging") from exc
         if changed:
             raise ValueError("Bundle, evidence or schema changed during staging")

@@ -34,7 +34,8 @@ import subprocess
 from pathlib import Path
 
 from lokf.paths import legacy_paths
-from lokf.resources import TrackedFiles, _entries, checked_path, git_failure, kind_of, leaving_path, tracked_files
+from lokf.resources import (TrackedFiles, _entries, checked_path, git_failure, kind_of, leaving_path, legacy_root,
+                            tracked_files)
 
 GAP = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: A note stands alone: no word character, ``[`` or ``]`` just before it
@@ -134,7 +135,7 @@ def excerpt_findings(bundle, root: Path | None, stats: dict | None = None, *, tr
     A 0.3 bundle's *tracked* index, built once by the caller, serves both passes."""
     legacy = legacy_paths(bundle)
     tracked = None if legacy else tracked or tracked_files(bundle, root)
-    root = root.resolve() if legacy else bundle.root.resolve()
+    root = legacy_root(bundle, root) if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         for i, entry in _entries(concept, "sources"):

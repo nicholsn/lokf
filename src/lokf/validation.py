@@ -22,7 +22,7 @@ from lokf.model import _load_bundle_files, bundle_markdown_files
 from lokf.parse import (DocumentError, effective_okf_version, incomplete_entries, normalize_for_consumption,
                         parse_index_text, read_markdown, split_frontmatter)
 from lokf.paths import legacy_paths
-from lokf.resources import exclusion_findings, resource_findings, resource_root, tracked_files
+from lokf.resources import TrackedFiles, exclusion_findings, project_root, resource_findings, resource_root
 from lokf.schema import (_PinnedProject, _subject_resolver, domain_schema, projection_schema, schema_context,
                          schema_path, vocabulary)
 from lokf.schema_sources import SchemaInputs, cache_per_root, local_view_caches, parsed
@@ -438,11 +438,11 @@ def validate_bundle(bundle: str | Path, *, schema: str | Path | None = None,
 
 def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_excerpts, shacl, root, strict,
                      project: _PinnedProject | None = None, schema=None, max_diagnostics=50, emit=None,
-                     repository=None):
+                     tracked: TrackedFiles | None = None):
     """Return the report, parsed bundle and any conforming SHACL graph for publication.
 
-    *repository* names the Git work tree that *root* is a copy of, when the
-    checks run in one.
+    *tracked* is the caller's index of the files Git tracks in *root*, for
+    checks that run in a copy of its work tree, as the managed writer's do.
     """
     directory = Path(bundle)
     kb = graph = None
@@ -495,6 +495,13 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
         if project:
             kb.origin = project.root
         version = effective_okf_version(kb.meta)
+        # A 0.3 bundle's paths may leave it only for the resource root, which must hold it.
+        project_dir = None
+        if root is not None and not legacy_paths(kb):
+            try:
+                project_dir = project_root(kb, root)
+            except ValueError:
+                return unavailable("input.root", "Resource root must hold the bundle.", 2)
         # A plain OKF bundle can omit both its index and its version. Keep
         # legacy LOKF producer checks for unversioned Linked Data bundles.
         plain = version is None and not {"base_iri", "context"}.intersection(kb.meta)
@@ -611,16 +618,12 @@ def _validate_bundle(bundle, *, check_ids, check_refs, check_resources, check_ex
                     emit(f"[ERROR] {msg}")
         if check_resources or check_excerpts:
             current = "resources" if check_resources else "excerpts"
-            tracked = None
             if legacy_paths(kb):
-                resource_dir = Path(root) if root is not None else resource_root(directory)
+                resource_dir, tracked = Path(root) if root is not None else resource_root(directory), None
             else:
                 # A 0.3 bundle has a resource root only when the caller names one.
                 resource_dir = root
-                try:
-                    tracked = tracked_files(kb, root, repository)
-                except ValueError:
-                    return unavailable("input.root", "Resource root must hold the bundle.", 2)
+                tracked = (tracked or TrackedFiles(project_dir)) if project_dir else None
             if check_resources:
                 record_located(current, resource_findings(kb, resource_dir, report.resources, tracked=tracked))
             if check_excerpts:

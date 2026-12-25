@@ -22,6 +22,11 @@ def resource_root(bundle_dir: Path) -> Path:
                 bundle_dir.parent)
 
 
+def legacy_root(bundle, root) -> Path:
+    """The resource root an older bundle's checks use: the one named, else the default."""
+    return Path(root).resolve() if root is not None else resource_root(bundle.root)
+
+
 def project_root(bundle, root) -> Path | None:
     """The folder a 0.3 bundle's paths may leave the bundle root for, or None.
 
@@ -58,18 +63,18 @@ def leaving_path(bundle, concept, value: str) -> tuple[Path, bool] | None:
     return Path(os.path.normpath(bundle.root.resolve() / name)), path.endswith(('/', '/.', '/..'))
 
 
-def tracked_files(bundle, root, repository=None):
-    """The tracked-file index for a 0.3 bundle's checks, or None without a project root.
-
-    *repository* is where Git lists the files when the paths are checked in a
-    copy of it, as the managed writer's staging tree is.
-    """
+def tracked_files(bundle, root):
+    """The tracked-file index for a 0.3 bundle's checks, or None without a project root."""
     project = project_root(bundle, root)
-    return TrackedFiles(project, repository) if project else None
+    return TrackedFiles(project) if project else None
 
 
 class TrackedFiles:
-    """The files Git tracks in a resource root, listed once, on first use."""
+    """The files Git tracks in a resource root, listed once, on first use.
+
+    *repository* is where Git lists them when the paths are checked in a copy
+    of its work tree, as the managed writer's staging tree is.
+    """
 
     def __init__(self, root: Path, repository: Path | None = None):
         self.root = root
@@ -77,13 +82,27 @@ class TrackedFiles:
         self._names = None
         self._failure = None
 
+    @property
+    def listed(self) -> bool:
+        """Whether a check has taken the listing."""
+        return self._names is not None
+
+    def names(self) -> set[str]:
+        """The tracked files, named relative to the root with forward slashes."""
+        return self._listing()[0]
+
     def find(self, target: Path, *, folder: bool = False) -> Path | None:
         """*target* with symbolic links followed, when Git tracks it in the root.
 
-        A folder counts when it holds a tracked file, the root itself included,
-        and is all a *folder* value accepts. Anything else gives None, whether
-        it exists or not, so a check tells nothing of an untracked file.
+        Each component of *target* must be spelled as its folder lists it, so
+        a case-insensitive file system cannot reach a link by another spelling.
+        A folder counts when a tracked file under it exists, the root itself
+        included, and is all a *folder* value accepts. Anything else gives
+        None, whether it exists or not, so a check tells nothing of an
+        untracked file.
         """
+        if not target.is_relative_to(self.root) or not self._spelled(target):
+            return None
         try:
             physical = target.resolve()
         except (OSError, RuntimeError):
@@ -92,9 +111,29 @@ class TrackedFiles:
             return None
         files, folders = self._listing()
         name = physical.relative_to(self.root).as_posix()
-        if name in folders and physical.is_dir() or not folder and name in files and physical.is_file():
+        if name in folders and physical.is_dir():
+            under = '' if name == '.' else name + '/'
+            return physical if any(f.startswith(under) and (self.root / f).is_file() for f in files) else None
+        if not folder and name in files and physical.is_file():
             return physical
         return None
+
+    def _spelled(self, target: Path) -> bool:
+        """Whether each component of *target* below the root is an entry of its folder, spelled so."""
+        folder = self.root
+        for component in target.relative_to(self.root).parts:
+            try:
+                with os.scandir(folder) as entries:
+                    if not any(entry.name == component for entry in entries):
+                        return False
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENAMETOOLONG):
+                    return False
+                raise
+            folder = folder / component
+        return True
 
     def _listing(self):
         if self._failure is not None:
@@ -242,7 +281,7 @@ def resource_findings(bundle, root: Path | None, stats: dict | None = None, *, t
     """
     legacy = legacy_paths(bundle)
     tracked = None if legacy else tracked or tracked_files(bundle, root)
-    root = root.resolve() if legacy else bundle.root.resolve()
+    root = legacy_root(bundle, root) if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         values = [('resource', '/resource', concept.data.get('resource'), False)]
