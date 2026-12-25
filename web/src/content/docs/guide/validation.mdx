@@ -91,8 +91,13 @@ target in the bundle's own namespace, a relative ref or an IRI under
 concept, a source or an exclusion, is also just a string. `--check-resources`
 checks that each one names a file or directory inside the resource root, and
 accepts a pattern such as `docs/*.svg` when it matches there. Version 0.3 resolves relative paths from their containing file and paths starting
-with a slash from the bundle root. Older bundles can use the legacy resource
-root. A source's `excerpt` is the passage
+with a slash from the bundle root. A bundle kept in a folder of its project
+can name a project file by a path relative to the concept, such as
+`../../../docs/guide.md`. `--root` names the project folder, and each
+`resource` or source path that leaves the bundle is then checked against the
+files Git tracks there. Older bundles can use the legacy resource root.
+
+A source's `excerpt` is the passage
 the concept rests on, and nothing else holds it to its source: `--check-excerpts`
 finds each one in its local resource, whitespace collapsed and case folded,
 punctuation kept, with `...` joining at most two spans in source order inside

@@ -5,6 +5,8 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import re
+import shutil
+import subprocess
 import sys
 
 import httpx2
@@ -108,6 +110,25 @@ def test_http_toolkit_is_bound_and_read_only(bundle, tmp_path):
             async with httpx2.AsyncClient(trust_env=False) as http:
                 assert (await http.post(url, json={}, headers={"Origin": "https://other.invalid"})).status_code == 403
                 assert (await http.post(url, json={}, headers={"Host": "other.invalid"})).status_code == 421
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_http_validation_checks_a_03_bundles_project_files(bundle, tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("Run make.\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "docs"], check=True)
+    (bundle / "index.md").write_text(f'---\nbase_iri: {BASE}\ntitle: Test\nokf_version: "0.3"\n---\n')
+    (bundle / "note.md").write_text(NOTE.replace("---\n", "---\n", 1).rstrip("-\n")
+                                    + "\nsources: [{resource: ../docs/guide.md, excerpt: Run make.}]\n---\n")
+
+    async def run():
+        async with endpoint("mcp", "--bundle", bundle, "--root", tmp_path) as (client, _, _, _):
+            result = await call(client, "validate_bundle", bundle=".", check_resources=True, check_excerpts=True)
+            assert result["outcome"] == "valid", result["diagnostics"]
+            assert result["excerpts"]["local"] == 1 and result["resources"]["local"] == 1
 
     asyncio.run(run())
 

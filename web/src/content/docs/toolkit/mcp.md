@@ -337,10 +337,15 @@ entire writer list and check policy with `lokf managed configure`. Repeat
 `--shacl` and `--strict` flags. Configuration changes fence off pending writes.
 
 Each batch privately stages the complete candidate and visible resources.
-Use a dedicated bundle directory of regular files without symlinks. For older
-bundles with project-relative evidence, `--root` at initialization can select
-a dedicated ancestor tree. The entire visible tree is copied and hashed.
-Keep the database outside that tree. The writer checks IDs, local references,
+Use a dedicated bundle directory of regular files without symlinks. For a
+bundle with project-relative evidence, `--root` at initialization can select
+a dedicated ancestor tree. The entire visible tree is copied and hashed. The
+copy leaves out hidden files and folders, so a hidden file such as
+`.github/workflows/ci.yml` is out of the writer's reach. A 0.3 bundle's `../`
+paths are checked against the files Git tracks in that tree.
+Keep the database outside that tree.
+
+The writer checks IDs, local references,
 resources and excerpts alongside normal validation. A failed or incomplete
 required check blocks publication. The receipt identifies the staged bytes,
 schema revision, policy and coverage. Local evidence contributes to the digest

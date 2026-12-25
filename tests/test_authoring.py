@@ -249,6 +249,49 @@ def test_recheck_project_evidence_and_policy_before_commit(source, tmp_path, mon
     assert SnapshotReader(store).get_snapshot()["snapshot"] == init["snapshot"]
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_writer_checks_a_03_bundles_project_files_against_git(source, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    source = source.rename(project / "kb")
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (project / "evidence.txt").write_text("blue sky")
+    (project / "notes.txt").write_text("blue sky")
+    subprocess.run(["git", "-C", str(project), "add", "evidence.txt"], check=True)
+    (source / "index.md").write_text('---\nbase_iri: https://example.org/kb/\nokf_version: "0.3"\n---\n')
+    (source / "class.md").write_text("---\ntype: Person\ntitle: Course\n"
+                                     "sources: [{resource: ../evidence.txt, excerpt: blue}]\n---\n")
+    store = tmp_path / "managed.sqlite"
+    init = initialize_store(source, store, writers=["pat"], root=project)
+    assert init["validation"]["outcome"] == "valid", init["validation"]
+    assert init["validation"]["excerpts"]["local"] == 1
+    writer = ManagedBundle(store, "pat")
+    untracked = {"op": "update", "path": "class.md", "markdown": (source / "class.md").read_text()
+                 .replace("evidence.txt", "notes.txt")}
+    receipt = writer.apply_changes(init["generation"], "untracked", [untracked])
+    assert receipt["outcome"] == "invalid"
+    messages = [d["message"] for d in receipt["validation"]["diagnostics"]]
+    assert any(f"names no file Git tracks in resource root {project}" in m for m in messages), messages
+    # Evidence Git stops tracking after validation is not published either.
+    validate = authoring._validate_bundle
+
+    def interrupt(*args, **kwargs):
+        result = validate(*args, **kwargs)
+        assert result[0].outcome == "valid"
+        subprocess.run(["git", "-C", str(project), "rm", "-q", "--cached", "evidence.txt"], check=True)
+        return result
+
+    monkeypatch.setattr(authoring, "_validate_bundle", interrupt)
+    retitled = {"op": "update", "path": "class.md", "markdown": (source / "class.md").read_text()
+                .replace("Course", "Courses")}
+    receipt = writer.apply_changes(init["generation"], "untracked-late", [retitled])
+    assert receipt["outcome"] == "rejected" and "changed during staging" in receipt["error"]
+    assert SnapshotReader(store).get_snapshot()["snapshot"] == init["snapshot"]
+    monkeypatch.undo()
+    subprocess.run(["git", "-C", str(project), "add", "evidence.txt"], check=True)
+    assert writer.apply_changes(init["generation"], "tracked-again", [retitled])["outcome"] == "published"
+
+
 def test_process_exit_before_during_and_after_publication(writer):
     script = """
 import os, sys

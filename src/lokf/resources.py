@@ -4,10 +4,12 @@ from __future__ import annotations
 import errno
 import fnmatch
 import os
+import posixpath
 import re
 import stat
+import subprocess
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
 from lokf.paths import legacy_paths, local_path
@@ -18,6 +20,146 @@ def resource_root(bundle_dir: Path) -> Path:
     bundle_dir = bundle_dir.resolve()
     return next((p for p in (bundle_dir, *bundle_dir.parents) if (p / '.git').exists()),
                 bundle_dir.parent)
+
+
+def legacy_root(bundle, root) -> Path:
+    """The resource root an older bundle's checks use: the one named, else the default."""
+    return Path(root).resolve() if root is not None else resource_root(bundle.root)
+
+
+def project_root(bundle, root) -> Path | None:
+    """The folder a 0.3 bundle's paths may leave the bundle root for, or None.
+
+    The caller names it, and it must hold the bundle root. The bundle root
+    itself gives None.
+    """
+    if root is None:
+        return None
+    bundle_root, root = bundle.root.resolve(), Path(root).resolve()
+    if root == bundle_root:
+        return None
+    if not bundle_root.is_relative_to(root):
+        raise ValueError(f'resource root {root} does not hold the bundle root {bundle_root}')
+    return root
+
+
+def leaving_path(bundle, concept, value: str) -> tuple[Path, bool] | None:
+    """Where a relative path that leaves the bundle root points, as OKF 0.3 resolves it,
+    and whether the value names a folder by its trailing slash.
+
+    Percent escapes are decoded and dot segments removed; symbolic links are
+    not yet followed. None for a path that stays in the bundle or starts at
+    its root.
+    """
+    try:
+        path = unquote(urlsplit(value).path, errors='strict')
+    except (UnicodeError, ValueError):
+        return None
+    if not path or path.startswith('/') or '\0' in path or '\\' in path:
+        return None
+    name = posixpath.normpath(posixpath.join(posixpath.dirname(concept.concept_id + '.md'), path))
+    if name != '..' and not name.startswith('../'):
+        return None
+    return Path(os.path.normpath(bundle.root.resolve() / name)), path.endswith(('/', '/.', '/..'))
+
+
+def tracked_files(bundle, root):
+    """The tracked-file index for a 0.3 bundle's checks, or None without a project root."""
+    project = project_root(bundle, root)
+    return TrackedFiles(project) if project else None
+
+
+class TrackedFiles:
+    """The files Git tracks in a resource root, listed once, on first use.
+
+    *repository* is where Git lists them when the paths are checked in a copy
+    of its work tree, as the managed writer's staging tree is.
+    """
+
+    def __init__(self, root: Path, repository: Path | None = None):
+        self.root = root
+        self.repository = repository or root
+        self._names = None
+        self._failure = None
+
+    @property
+    def listed(self) -> bool:
+        """Whether a check has taken the listing."""
+        return self._names is not None
+
+    def names(self) -> set[str]:
+        """The tracked files, named relative to the root with forward slashes."""
+        return self._listing()[0]
+
+    def find(self, target: Path, *, folder: bool = False) -> Path | None:
+        """*target* with symbolic links followed, when Git tracks it in the root.
+
+        Each component of *target* must be spelled as its folder lists it, so
+        a case-insensitive file system cannot reach a link by another spelling.
+        A folder counts when a tracked file under it exists, the root itself
+        included, and is all a *folder* value accepts. Anything else gives
+        None, whether it exists or not, so a check tells nothing of an
+        untracked file.
+        """
+        if not target.is_relative_to(self.root) or not self._spelled(target):
+            return None
+        try:
+            physical = target.resolve()
+        except (OSError, RuntimeError):
+            return None  # A symlink loop.
+        if not physical.is_relative_to(self.root):
+            return None
+        files, folders = self._listing()
+        name = physical.relative_to(self.root).as_posix()
+        if name in folders and physical.is_dir():
+            under = '' if name == '.' else name + '/'
+            return physical if any(f.startswith(under) and (self.root / f).is_file() for f in files) else None
+        if not folder and name in files and physical.is_file():
+            return physical
+        return None
+
+    def _spelled(self, target: Path) -> bool:
+        """Whether each component of *target* below the root is an entry of its folder, spelled so."""
+        folder = self.root
+        for component in target.relative_to(self.root).parts:
+            try:
+                with os.scandir(folder) as entries:
+                    if not any(entry.name == component for entry in entries):
+                        return False
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENAMETOOLONG):
+                    return False
+                raise
+            folder = folder / component
+        return True
+
+    def _listing(self):
+        if self._failure is not None:
+            raise self._failure.with_traceback(None)
+        if self._names is None:
+            # The caller's Git environment, as a hook sets it, names another repository.
+            env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+            try:
+                # The repository's own config cannot start an fsmonitor hook.
+                listing = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(self.repository),
+                                          'ls-files', '-z', '--recurse-submodules'],
+                                         capture_output=True, check=True, timeout=60, env=env).stdout
+            except (OSError, subprocess.SubprocessError) as exc:
+                self._failure = exc
+                raise
+            files = {os.fsdecode(name) for name in listing.split(b'\0') if name}
+            folders = {str(parent) for name in files for parent in PurePosixPath(name).parents}
+            self._names = files, folders
+        return self._names
+
+
+def git_failure(exc) -> str:
+    """The first line Git wrote about a failure, or the error itself."""
+    if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+        return os.fsdecode(exc.stderr).strip().partition('\n')[0]
+    return str(exc)
 
 
 def kind_of(value: str, source: bool = True, *, uri_reference: bool = False) -> str:
@@ -46,7 +188,7 @@ def kind_of(value: str, source: bool = True, *, uri_reference: bool = False) -> 
     return 'path'
 
 
-def check_resources(bundle, root: Path):
+def check_resources(bundle, root: Path | None):
     """Yield (severity, message) for check resources."""
     for _, _, _, severity, message in resource_findings(bundle, root):
         yield severity, message
@@ -129,15 +271,17 @@ def _inspect_resource(root, path):
     return None
 
 
-def resource_findings(bundle, root: Path, stats: dict | None = None):
+def resource_findings(bundle, root: Path | None, stats: dict | None = None, *, tracked: TrackedFiles | None = None):
     """Yield located findings, preserving scope descriptions as warnings.
 
     Source and exclusion values containing whitespace need ./, ../ or an
     absolute path to be unambiguously local. Concept resource values are always identifiers or
-    paths. Resolve symlinks before enforcing containment under the root.
+    paths. Resolve symlinks before enforcing containment under the root. A 0.3
+    bundle's *tracked* index, built once by the caller, serves both passes.
     """
     legacy = legacy_paths(bundle)
-    root = root.resolve() if legacy else bundle.root.resolve()
+    tracked = None if legacy else tracked or tracked_files(bundle, root)
+    root = legacy_root(bundle, root) if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         values = [('resource', '/resource', concept.data.get('resource'), False)]
@@ -169,6 +313,19 @@ def resource_findings(bundle, root: Path, stats: dict | None = None):
             local += 1
             if kind == 'windows':
                 yield 'resource.path', where, pointer, 'ERROR', f'{label} uses a Windows path that cannot be checked on this platform: {value!r}'
+                continue
+            # Only a concept's resource and its sources may name a project file.
+            leaving = (leaving_path(bundle, concept, value) if tracked and kind == 'path'
+                       and (key == 'resource' or key.startswith('sources[')) else None)
+            if leaving is not None:
+                target, folder = leaving
+                try:
+                    if tracked.find(target, folder=folder) is None:
+                        yield 'resource.path', where, pointer, 'ERROR', f'{label} names no file Git tracks in resource root {tracked.repository}: {value!r}'
+                except (OSError, subprocess.SubprocessError) as exc:
+                    local -= 1
+                    unchecked += 1
+                    yield 'resource.unavailable', where, pointer, 'ERROR', f'{label} cannot list the files Git tracks in {tracked.repository}: {git_failure(exc)}'
                 continue
             pattern = kind == 'pattern'
             search_root, pattern_value = root, value

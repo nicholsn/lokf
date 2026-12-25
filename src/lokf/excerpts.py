@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import re
 import stat
+import subprocess
 from pathlib import Path
 
 from lokf.paths import legacy_paths
-from lokf.resources import _entries, checked_path, kind_of
+from lokf.resources import (TrackedFiles, _entries, checked_path, git_failure, kind_of, leaving_path, legacy_root,
+                            tracked_files)
 
 GAP = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: A note stands alone: no word character, ``[`` or ``]`` just before it
@@ -119,19 +121,21 @@ def _locate(parts: list[str], text: str, whole: str, markdown: bool, where: str)
     return f"has two spans that are not in order inside one heading section of {where}"
 
 
-def check_excerpts(bundle, root: Path, stats: dict | None = None):
+def check_excerpts(bundle, root: Path | None, stats: dict | None = None):
     """Yield (severity, message) for check excerpts."""
     for _, _, _, severity, message in excerpt_findings(bundle, root, stats):
         yield severity, message
 
 
-def excerpt_findings(bundle, root: Path, stats: dict | None = None):
+def excerpt_findings(bundle, root: Path | None, stats: dict | None = None, *, tracked: TrackedFiles | None = None):
     """Yield located findings for each ``sources[].excerpt`` not found in
     its local resource. *stats*, when given, receives ``local``, the excerpts
     checked against a file, and ``remote``, the ones on a URL, which is never
-    fetched, plus ``unchecked`` for local files that could not be compared."""
+    fetched, plus ``unchecked`` for local files that could not be compared.
+    A 0.3 bundle's *tracked* index, built once by the caller, serves both passes."""
     legacy = legacy_paths(bundle)
-    root = root.resolve() if legacy else bundle.root.resolve()
+    tracked = None if legacy else tracked or tracked_files(bundle, root)
+    root = legacy_root(bundle, root) if legacy else bundle.root.resolve()
     local = remote = unchecked = 0
     for concept in bundle.concepts:
         for i, entry in _entries(concept, "sources"):
@@ -154,16 +158,29 @@ def excerpt_findings(bundle, root: Path, stats: dict | None = None):
             if kind == "pattern":
                 yield "excerpt.resource", where, key, "ERROR", f"{label} quotes a pattern; an excerpt needs one file: {value!r}"
                 continue
-            try:
-                path = checked_path(bundle, concept, value, root)
-            except OSError as exc:
-                unchecked += 1
-                yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"
-                continue
-            except (RuntimeError, ValueError) as exc:
-                yield "excerpt.resource", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"
-                continue
-            if not path.is_relative_to(root):
+            leaving = leaving_path(bundle, concept, value) if tracked else None
+            if leaving is not None:
+                target, folder = leaving
+                try:
+                    path = tracked.find(target, folder=folder)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    unchecked += 1
+                    yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot list the files Git tracks in {tracked.repository}: {git_failure(exc)}"
+                    continue
+                if path is None:
+                    yield "excerpt.resource", where, key, "ERROR", f"{label} names no file Git tracks in resource root {tracked.repository}: {value!r}"
+                    continue
+            else:
+                try:
+                    path = checked_path(bundle, concept, value, root)
+                except OSError as exc:
+                    unchecked += 1
+                    yield "excerpt.unavailable", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"
+                    continue
+                except (RuntimeError, ValueError) as exc:
+                    yield "excerpt.resource", where, key, "ERROR", f"{label} cannot resolve {value!r}: {exc}"
+                    continue
+            if leaving is None and not path.is_relative_to(root):
                 yield "excerpt.resource", where, key, "ERROR", f"{label} resolves outside resource root {root}: {value!r}"
             else:
                 finding = _check_file(excerpt, path, value)
