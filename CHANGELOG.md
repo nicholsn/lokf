@@ -13,6 +13,14 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Added
+
+- `lokf adapt` records its arguments in the copy's header, with each path
+  given from the copy's folder. `lokf adapt --again <copy>` writes the copy
+  again from that line, and `--again --check` says whether it is stale. A
+  tool that replaces `lokf.yaml` can then refresh a copy it did not write.
+  A copy without the line still passes `--check`.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added
