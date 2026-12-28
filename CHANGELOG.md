@@ -32,6 +32,8 @@ with the 0.x caveat that a minor release may tighten validation.
   that declare it: the others keep the slot as a plain one. For a copy
   with no root it lists the classes `--root` could name, and no longer calls
   the copy a domain vocabulary.
+- `lokf adapt` reports both renames when a class and a slot have one name,
+  and `--root` finds that class. The report listed the slot alone.
 
 ## [0.13.0] — 2026-12-24
 

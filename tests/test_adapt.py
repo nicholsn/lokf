@@ -236,6 +236,19 @@ def test_a_root_with_a_parent_is_refused_and_its_ancestor_named(tmp_path):
     assert schema["classes"]["Novel"]["is_a"] == "Book"
 
 
+def test_a_class_and_a_slot_of_one_name_are_both_reported_and_the_class_can_be_a_root(tmp_path):
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/b\nname: b\ndefault_prefix: b\nimports: [linkml:types]\n"
+        "prefixes: {b: https://ex.org/b/, linkml: https://w3id.org/linkml/}\n"
+        "classes: {Role: {slots: [Role]}, Other: {slots: [Role]}}\nslots: {Role: {}}\n"
+    ))
+    schema, report = A.adapt(source, roots=["Role"])
+    assert report.problems == []
+    assert report.renamed == {"Role (class)": "BRole", "Role": "b_Role"}
+    assert report.roots == ["BRole"]
+    assert schema["classes"]["BRole"]["is_a"] == "Concept"
+
+
 def test_a_slot_that_every_class_makes_its_identifier_is_dropped_as_one(tmp_path):
     text = (
         "id: https://ex.org/r\nname: r\ndefault_prefix: r\nimports: [linkml:types]\n"

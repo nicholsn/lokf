@@ -551,12 +551,14 @@ def rename_shared(schema: dict, shared: dict[str, list[str]], prefix: str) -> di
     attribute named like a slot is renamed with it."""
     base = _default_curie_base(schema)
     r = Renames()
+    kinds: dict[str, str] = {}
     for section, names in shared.items():
         holders = [schema.get(section) or {}]
         if section == "slots":
             holders += [cls["attributes"] for cls in (schema.get("classes") or {}).values() if cls.get("attributes")]
         for old in names:
             if section in ("classes", "enums"):
+                kinds[old] = "class" if section == "classes" else "enum"
                 new = f"{camelcase(prefix)}{camelcase(old)}"
                 pin = {"class_uri" if section == "classes" else "enum_uri": f"{base}{camelcase(old)}"}
             else:
@@ -572,7 +574,10 @@ def rename_shared(schema: dict, shared: dict[str, list[str]], prefix: str) -> di
                         holder[old] = {}
                     _moved(holder[old], old, new, pin)
     rewrite_refs(schema, r)
-    return {**r.elements, **r.slots, **r.subsets}
+    # A class or an enum can have the name of a slot, and each gets a new name of its own: the report says which is which.
+    lower = {**r.slots, **r.subsets}
+    labelled = {(f"{old} ({kinds[old]})" if lower.get(old, new) != new else old): new for old, new in r.elements.items()}
+    return {**labelled, **lower}
 
 
 def _attributes(schema: dict) -> list[tuple[str, str, dict]]:
@@ -1343,13 +1348,13 @@ def adapt(
         report.roots_named = True
         # A root may be named as the source schema spells it, before any rename.
         classes = schema.get("classes") or {}
-        renamed = {camelcase(old): new for old, new in report.renamed.items() if new in classes}
+        renamed = {camelcase(old.removesuffix(" (class)")): new for old, new in report.renamed.items() if new in classes}
         wanted = {camelcase(renamed.get(camelcase(r), r)) for r in roots}
         chosen = [n for n in schema.get("classes") or {} if camelcase(n) in wanted]
         missing = wanted - {camelcase(n) for n in chosen}
         if missing:
             report.problems.append(f"--root names no class: {', '.join(sorted(missing))}")
-        source = {new: old for old, new in report.renamed.items()}
+        source = {new: old.removesuffix(" (class)") for old, new in report.renamed.items()}
         for n in list(chosen):
             parents = _parents(schema, n)
             if not parents:
@@ -1380,7 +1385,7 @@ def adapt(
     # Report roots by their final names: a collision rename happens after re-rooting.
     def final(n: str) -> str:
         canonical = report.collided.get(n, camelcase(n))
-        return report.renamed.get(canonical, canonical)
+        return report.renamed.get(f"{canonical} (class)") or report.renamed.get(canonical, canonical)
 
     report.roots = [final(n) for n in chosen]
     report.top_classes = [final(n) for n in top_classes(schema)]
