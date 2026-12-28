@@ -26,12 +26,12 @@ the result needs `lokf[build]`, as `--schema` always does.
 | fold imports | The schema's own imports are merged into the one file; the copy imports `linkml:types` and `lokf`. | Imports resolve beside the file that names them; the copy must stand alone. |
 | drop for LOKF's | The schema's identifier slot and its `rdf:type` slot are deleted; what listed them now lists LOKF's `id` and `type`. | A class carries one identifier and one type designator, and LOKF's are those. |
 | detach, demote | A slot that inherited from a dropped one loses its `is_a`; every other `designates_type` is stripped. | Biolink's `category: is_a: type` would otherwise inherit LOKF's designator; `type` is the one. |
-| rename, IRIs kept | Every name `lokf.yaml` also defines, in any section, is renamed (`name` → `biolink_name`, `agent` → `BiolinkAgent`) with its `slot_uri`/`class_uri` pinned and the old name in `aliases`. | The name is local to the file; the IRI carries the meaning. A type and a slot called `unit` is an overlap LinkML warns about. |
+| rename, IRIs kept | Every name `lokf.yaml` also defines, in any section, is renamed (`name` → `biolink_name`, `agent` → `BiolinkAgent`) with its `slot_uri`/`class_uri` pinned and the old name in `aliases`. | The name is local to the file; the IRI carries the meaning. A type and a slot called `unit` is an overlap LinkML warns about. A type that `linkml:types` defines in another way, such as a `string` of the schema's own, is renamed as well. |
 | fold into LOKF's | A slot or class attribute that means what a `Concept` slot means is deleted, not renamed. Every class that used it uses LOKF's slot instead, with the deleted slot's constraints copied into a `slot_usage`. It matches by `slot_uri` or an `exact_mappings` entry (`schema:name` is `title`, over `http` or `https`), or by `--fold`; `--keep` holds it back. The fold is refused when two `Concept` slots share the IRI, until `--fold` picks one, and when the shape differs: multivalued against single, or a class or a number against a string. | One fact, one key, one IRI: a concept writes `title`, not `title` and `slsa_name`. |
 | re-root | Every rootless, non-mixin class that carries the identifier gets `is_a: Concept`; `tree_root` comes off. | One line puts every class of the schema in the concept union; `KnowledgeBundle` is the document root. |
 | one canonical form | Two names that would canonicalise to one (biolink's `KnowledgeGraph` and `knowledge graph`) are both kept: the canonical spelling keeps its name, the other is renamed as a shared name is. | The rewrite would otherwise keep one definition and lose the other. |
 | canonical names | Class names CamelCased, slot names underscored. | `type`, frontmatter keys and the JSON-LD context all use these forms; derived IRIs do not change. |
-| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`. | A copy that fails is not written. |
+| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`, no prefix has two namespaces and no class has two identifiers. | A copy that fails is not written. |
 
 The report names each move's targets, and the copy's top-level `notes`
 record them for anyone who opens the file.
@@ -65,9 +65,10 @@ If both schemas define `custom_code`, the second copy uses
 one or both definitions are class attributes. The existing copies stay as
 they are; import all of them from your domain vocabulary.
 
-If the prefixed name is already taken, choose another `--prefix`. Conflicting
-prefix bindings are rejected because renaming a field cannot preserve two
-meanings for the same CURIE prefix. Give the source schemas distinct prefix
+If the prefixed name is already taken, choose another `--prefix`. A prefix
+that `lokf.yaml` or a `--beside` schema binds to another namespace is
+rejected, because renaming a field cannot preserve two meanings for the same
+CURIE prefix. Give the source schemas distinct prefix
 bindings first. Keep the same `--beside` arguments for `--check` and `--dry-run`.
 
 In Python, pass `beside=[path, ...]` to both `adapt()` and `verify()`.

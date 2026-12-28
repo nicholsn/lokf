@@ -13,6 +13,13 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` no longer verifies a copy that `lokf validate --schema` cannot
+  load. It refuses a prefix that `lokf.yaml` binds to another namespace and a
+  class with two identifiers. It renames a type that `linkml:types` defines in
+  another way, and binds the `linkml` prefix in every copy.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added
