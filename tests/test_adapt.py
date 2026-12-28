@@ -561,6 +561,21 @@ def test_a_plain_id_is_renamed_and_the_class_still_lists_lokfs(tmp_path, text):
     assert list(report.folded_into.values()) == ["version"]
 
 
+def test_a_renamed_definition_that_states_its_name_states_the_new_one(tmp_path):
+    """LinkML refuses a definition whose ``name`` differs from its key."""
+    source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  thing: {slots: [code, status]}\n  Role: {name: Role, slots: [code]}\n"
+        "  other: {slots: [code], attributes: {status: {name: status}}}\n"
+        "slots: {code: {identifier: true}, status: {name: status}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.renamed == {"Role": "DRole", "status": "d_status"}
+    assert schema["classes"]["DRole"]["name"] == "DRole"
+    assert schema["slots"]["d_status"]["name"] == "d_status"
+    assert schema["classes"]["Other"]["attributes"]["d_status"]["name"] == "d_status"
+    _view_beside_lokf(tmp_path, source)
+
+
 def test_a_class_and_an_attribute_of_one_name_are_both_reported(tmp_path):
     schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
         "classes: {Role: {slots: [code]}, term: {slots: [code], attributes: {Role: {}}}}\n"

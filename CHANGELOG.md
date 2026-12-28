@@ -24,6 +24,8 @@ with the 0.x caveat that a minor release may tighten validation.
   one, which the report lists.
 - `lokf adapt` keeps a class's identifier when the schema also has a plain
   slot named `id`.
+- `lokf adapt` renames the `name` that a slot, class or attribute states when
+  it renames the definition. LinkML refused a copy in which the two differed.
 
 ## [0.13.0] — 2026-12-24
 

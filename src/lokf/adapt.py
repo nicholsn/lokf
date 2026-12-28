@@ -502,52 +502,46 @@ def _default_curie_base(schema: dict) -> str:
     return base if base.endswith(("/", "#", "_", ":")) else base + "/"
 
 
+def _moved(definition: dict, old: str, new: str, pin: dict[str, str]) -> None:
+    """Record on *definition* that *old* is now *new*: *pin* writes out the IRI
+    that the old name gave it, the old name becomes an alias, and a ``name``
+    that it states follows, as LinkML wants that equal to its key."""
+    for key, iri in pin.items():
+        definition.setdefault(key, iri)
+    if "name" in definition:
+        definition["name"] = new
+    if old not in (definition.get("aliases") or []):
+        definition["aliases"] = [*(definition.get("aliases") or []), old]
+
+
 def rename_shared(schema: dict, shared: dict[str, list[str]], prefix: str) -> dict[str, str]:
     """Give every shared element another LinkML name and pin the IRI it had,
     explicitly where the schema left it to its default prefix. The old
     name goes to ``aliases``. Slots, types and subsets become
-    ``<prefix>_<name>``, classes and enums ``<Prefix><Name>``."""
+    ``<prefix>_<name>``, classes and enums ``<Prefix><Name>``. A class
+    attribute named like a slot is renamed with it."""
     base = _default_curie_base(schema)
     r = Renames()
     for section, names in shared.items():
+        holders = [schema.get(section) or {}]
+        if section == "slots":
+            holders += [cls["attributes"] for cls in (schema.get("classes") or {}).values() if cls.get("attributes")]
         for old in names:
-            definitions = []
-            if old in (schema.get(section) or {}):
-                elem = schema[section][old]
-                if not isinstance(elem, dict):
-                    elem = schema[section][old] = {}
-                definitions.append(elem)
-            if section == "slots":
-                for cls in (schema.get("classes") or {}).values():
-                    if old in (cls.get("attributes") or {}):
-                        attr = cls["attributes"][old]
-                        if not isinstance(attr, dict):
-                            attr = cls["attributes"][old] = {}
-                        attr.setdefault("slot_uri", f"{base}{underscore(old)}")
-                        definitions.append(attr)
-            elem = definitions[0]
-            if section == "slots":
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                elem.setdefault("slot_uri", f"{base}{underscore(old)}")
-                r.slots[old] = new
-            elif section == "subsets":
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                r.subsets[old] = new
-            elif section == "types":
-                # A type's `uri` is its datatype, which `typeof` supplies; nothing to pin.
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                r.elements[old] = new
-            else:
+            if section in ("classes", "enums"):
                 new = f"{camelcase(prefix)}{camelcase(old)}"
-                uri_key = {"classes": "class_uri", "enums": "enum_uri"}[section]
-                elem.setdefault(uri_key, f"{base}{camelcase(old)}")
-                r.elements[old] = new
+                pin = {"class_uri" if section == "classes" else "enum_uri": f"{base}{camelcase(old)}"}
+            else:
+                # A type's `uri` is its datatype, which `typeof` supplies, and a subset has no IRI to pin.
+                new = f"{underscore(prefix)}_{underscore(old)}"
+                pin = {"slot_uri": f"{base}{underscore(old)}"} if section == "slots" else {}
+            getattr(r, section if section in ("slots", "subsets") else "elements")[old] = new
             if new in (_with_attributes(schema).get(section) or {}):
                 raise ValueError(f"cannot rename {section[:-1]} {old!r} to {new!r}: the source schema has one")
-            for definition in definitions:
-                aliases = list(definition.get("aliases") or [])
-                if old not in aliases:
-                    definition["aliases"] = aliases + [old]
+            for holder in holders:
+                if old in holder:
+                    if not isinstance(holder[old], dict):
+                        holder[old] = {}
+                    _moved(holder[old], old, new, pin)
     rewrite_refs(schema, r)
     return {**r.elements, **r.slots, **r.subsets}
 
@@ -598,11 +592,7 @@ def rename_attributes(schema: dict, places: list[tuple[str, str]], prefix: str) 
             raise ValueError(f"cannot rename attribute {cname}.{old} to {new!r}: the source schema has one")
         attr = classes[cname]["attributes"][old]
         attr = classes[cname]["attributes"][old] = dict(attr) if isinstance(attr, dict) else {}
-        attr.setdefault("slot_uri", f"{base}{underscore(old)}")
-        if "name" in attr:
-            attr["name"] = new
-        if old not in (attr.get("aliases") or []):
-            attr["aliases"] = [*(attr.get("aliases") or []), old]
+        _moved(attr, old, new, {"slot_uri": f"{base}{underscore(old)}"})
         for user in _heirs(classes, cname, old):
             # A class lists slots under `slots`, never an attribute.
             part = {"classes": {user: {k: v for k, v in classes[user].items() if k != "slots"}}}
