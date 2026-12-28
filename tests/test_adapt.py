@@ -561,6 +561,16 @@ def test_a_plain_id_is_renamed_and_the_class_still_lists_lokfs(tmp_path, text):
     assert list(report.folded_into.values()) == ["version"]
 
 
+def test_a_class_and_an_attribute_of_one_name_are_both_reported(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes: {Role: {slots: [code]}, term: {slots: [code], attributes: {Role: {}}}}\n"
+        "slots: {code: {identifier: true}}\n"
+    )))
+    assert report.renamed == {"term.Role": "d_Role", "Role": "DRole"}
+    assert "renamed, IRIs kept:      term.Role -> d_Role, Role -> DRole" in report.lines()
+    assert "renamed, IRIs unchanged: term.Role -> d_Role, Role -> DRole" in schema["notes"][-1]
+
+
 def test_an_identifier_attribute_stays_one_beside_a_plain_slot_of_its_name(tmp_path):
     source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
         "classes:\n  part: {attributes: {id: {identifier: true}}}\n"

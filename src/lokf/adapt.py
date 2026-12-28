@@ -1298,10 +1298,11 @@ def adapt(
         and _takes_lokfs_key(n, n, a, schema, lokf_dict)
     ]
     try:
-        report.renamed = {
-            **freed, **rename_attributes(schema, attributes, prefix),
-            **rename_shared(schema, shared, prefix), **rename_aliases(schema, lokf_dict, prefix),
-        }
+        attrs = rename_attributes(schema, attributes, prefix)
+        tops = rename_shared(schema, shared, prefix)
+        # A class and an attribute can have one name: the report then says whose the attribute is.
+        placed = {(f"{c}.{n}" if n in tops else n): attrs[n] for c, n in attributes}
+        report.renamed = {**freed, **placed, **tops, **rename_aliases(schema, lokf_dict, prefix)}
     except ValueError as exc:
         report.problems.append(str(exc))
     report.folded_into = fold_twins(schema, fold, report.renamed, lokf_dict)
