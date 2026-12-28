@@ -13,6 +13,20 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` refuses a copy in which one frontmatter key has two IRIs, or
+  is an identifier on one class and a plain slot on another. Such a copy
+  passed, and a bundle under it projected wrong RDF with no error.
+- `lokf adapt` renames a class attribute or an `alias` that has a name of
+  LOKF's, as it does a slot. A `status` attribute changed the IRI of LOKF's
+  `status` on every concept. A bundle that writes such a key must use the new
+  one, which the report lists.
+- `lokf adapt` keeps a class's identifier when the schema also has a plain
+  slot named `id`.
+- `lokf adapt` renames the `name` that a slot, class or attribute states when
+  it renames the definition. LinkML refused a copy in which the two differed.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

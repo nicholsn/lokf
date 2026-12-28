@@ -457,19 +457,150 @@ def test_fold_flag_takes_an_attribute_as_class_dot_attr(tmp_path):
     ]
 
 
-def test_an_attribute_named_like_a_concept_slot_on_a_re_rooted_class_is_a_shadow(tmp_path):
-    """The attribute overrides nothing in SchemaView; it shadows LOKF's slot on
-    its class alone, and is left as it is: a record writes its name."""
+def test_an_attribute_named_like_a_lokf_slot_is_renamed_as_a_slot_is(tmp_path):
+    """Its key is in the one JSON-LD context that LOKF's slot is in, whatever its class."""
     schema, report = A.adapt(_folds_schema(tmp_path, _ATTRS))
     assert report.roots == ["Widget"]
-    assert report.warnings == [
-        "attribute Gadget.description has the name of LOKF's description but not its IRI, and shadows it "
-        "on Gadget; --fold Gadget.description=description folds it"
-    ]
-    assert schema["classes"]["Gadget"]["attributes"] == {"description": {}}  # not renamed
-    assert schema["classes"]["Part"]["attributes"] == {"description": {}}  # not re-rooted, no shadow
-    _, report = A.adapt(_folds_schema(tmp_path, _ATTRS), folds={"gadget.description": "description"})
-    assert report.warnings == []
+    assert report.renamed == {"description": "w_description"}
+    renamed = {"w_description": {"slot_uri": "w:description", "aliases": ["description"]}}
+    assert schema["classes"]["Gadget"]["attributes"] == renamed
+    assert schema["classes"]["Part"]["attributes"] == renamed  # a value class too
+    # One that folds is not renamed, and the other still is.
+    schema, report = A.adapt(_folds_schema(tmp_path, _ATTRS), folds={"gadget.description": "description"})
+    assert "attributes" not in schema["classes"]["Gadget"]
+    assert schema["classes"]["Part"]["attributes"] == renamed
+
+
+_RENAMED_ATTRS = (
+    "id: https://ex.org/d\nname: d\ndefault_prefix: d\nimports: [linkml:types]\n"
+    "prefixes: {d: https://ex.org/d/, sdo: http://schema.org/, linkml: https://w3id.org/linkml/}\n"
+)
+
+
+def test_an_attribute_is_renamed_where_it_is_inherited_and_no_slot_of_its_name_is(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n"
+        "  ticket: {slots: [code], attributes: {status: {}}, unique_keys: {main: {unique_key_slots: [status]}}}\n"
+        "  bug: {is_a: ticket, slot_usage: {status: {required: true}}}\n"
+        "  note: {slots: [code, status]}\n"
+        "slots: {code: {identifier: true}, status: {slot_uri: sdo:creativeWorkStatus}}\n"
+    )), keep=["status"], roots=["ticket", "note"])
+    # The slot has the IRI of LOKF's status and --keep holds it back from the fold, so it is renamed as before.
+    assert report.problems == []
+    classes = schema["classes"]
+    assert list(classes["Ticket"]["attributes"]) == ["d_status"]
+    assert classes["Ticket"]["unique_keys"]["main"]["unique_key_slots"] == ["d_status"]
+    assert classes["Bug"]["slot_usage"] == {"d_status": {"required": True}}
+
+
+def test_a_folded_slot_and_an_attribute_of_its_name_part_ways(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  ticket: {slots: [code], attributes: {title: {}}}\n  note: {slots: [code, title]}\n"
+        "slots: {code: {identifier: true}, title: {slot_uri: sdo:name}}\n"
+    )))
+    assert report.problems == []
+    assert report.folded_into == {"title": "title"}
+    assert report.renamed == {"title": "d_title"}
+    assert schema["classes"]["Note"]["slots"] == ["id", "title"]  # LOKF's
+    assert list(schema["classes"]["Ticket"]["attributes"]) == ["d_title"]
+
+
+def test_an_attribute_with_the_iri_of_lokfs_slot_keeps_its_name(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes: {ticket: {slots: [code], attributes: {unit: {slot_uri: sdo:unitText}, name: {name: name}}}}\n"
+        "slots: {code: {identifier: true}}\n"
+    )))
+    assert list(schema["classes"]["Ticket"]["attributes"]) == ["unit", "d_name"]
+    assert report.renamed == {"name": "d_name"}
+    assert schema["classes"]["Ticket"]["attributes"]["d_name"]["name"] == "d_name"  # LinkML wants the two equal
+
+
+def test_a_plain_type_slot_and_an_attribute_of_its_name_are_renamed_together(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes: {thing: {slots: [code, type]}, pair: {attributes: {type: {key: true}}}}\n"
+        "slots: {code: {identifier: true}, type: {}}\n"
+    )))
+    assert report.problems == []
+    assert report.renamed == {"type": "d_type"}
+    assert schema["classes"]["Thing"]["slots"] == ["id", "d_type"]
+    assert list(schema["classes"]["Pair"]["attributes"]) == ["d_type"]
+
+
+def test_an_alias_that_is_lokfs_name_is_renamed(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes: {thing: {slots: [code, thing_status], attributes: {size: {alias: version}}}}\n"
+        "slots: {code: {identifier: true}, thing_status: {alias: status}}\n"
+    )))
+    assert report.renamed == {"status": "d_status", "version": "d_version"}
+    assert schema["slots"]["thing_status"] == {"alias": "d_status", "aliases": ["status"]}
+    assert schema["classes"]["Thing"]["attributes"]["size"]["alias"] == "d_version"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "classes: {part: {slots: [code, id]}}\nslots: {code: {identifier: true}, id: {}}\n",
+        "classes: {part: {slots: [code], attributes: {id: {}}}}\nslots: {code: {identifier: true}}\n",
+    ],
+    ids=["slot", "attribute"],
+)
+def test_a_plain_id_is_renamed_and_the_class_still_lists_lokfs(tmp_path, text):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + text))
+    assert report.problems == []
+    assert report.dropped == {"code": "id"}
+    assert report.renamed == {"id": "d_id"}
+    assert report.roots == ["Part"]
+    part = schema["classes"]["Part"]
+    assert "id" in part["slots"]
+    assert "d_id" in [*part["slots"], *(part.get("attributes") or {})]
+    assert (part.get("attributes") or schema["slots"])["d_id"]["slot_uri"] == "d:id"
+    # --fold still takes the name the source schema gives it.
+    want = "part.id" if "attributes" in text else "id"
+    _, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + text), folds={want: "version"})
+    assert report.problems == []
+    assert list(report.folded_into.values()) == ["version"]
+
+
+def test_a_renamed_definition_that_states_its_name_states_the_new_one(tmp_path):
+    """LinkML refuses a definition whose ``name`` differs from its key."""
+    source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  thing: {slots: [code, status]}\n  Role: {name: Role, slots: [code]}\n"
+        "  other: {slots: [code], attributes: {status: {name: status}}}\n"
+        "slots: {code: {identifier: true}, status: {name: status}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.renamed == {"Role": "DRole", "status": "d_status"}
+    assert schema["classes"]["DRole"]["name"] == "DRole"
+    assert schema["slots"]["d_status"]["name"] == "d_status"
+    assert schema["classes"]["Other"]["attributes"]["d_status"]["name"] == "d_status"
+    _view_beside_lokf(tmp_path, source)
+
+
+def test_a_class_and_an_attribute_of_one_name_are_both_reported(tmp_path):
+    schema, report = A.adapt(_folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes: {Role: {slots: [code]}, term: {slots: [code], attributes: {Role: {}}}}\n"
+        "slots: {code: {identifier: true}}\n"
+    )))
+    assert report.renamed == {"term.Role": "d_Role", "Role": "DRole"}
+    assert "renamed, IRIs kept:      term.Role -> d_Role, Role -> DRole" in report.lines()
+    assert "renamed, IRIs unchanged: term.Role -> d_Role, Role -> DRole" in schema["notes"][-1]
+
+
+def test_an_identifier_attribute_stays_one_beside_a_plain_slot_of_its_name(tmp_path):
+    source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  part: {attributes: {id: {identifier: true}}}\n"
+        "  bolt: {is_a: part, slot_usage: {id: {required: true}}}\n  note: {slots: [id]}\n"
+        "slots: {id: {}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.renamed == {"id": "d_id"}
+    assert report.roots == ["Part"]
+    classes = schema["classes"]
+    assert classes["Part"]["slots"] == ["id"]  # LOKF's
+    assert classes["Bolt"]["slot_usage"] == {"id": {"required": True}}
+    assert classes["Note"]["slots"] == ["d_id"]
+    assert "Concept" in _view_beside_lokf(tmp_path, source).class_ancestors("Bolt")
 
 
 def test_keep_holds_a_slot_back_from_the_iri_route(tmp_path):
@@ -547,6 +678,65 @@ def test_verify_reports_a_name_still_shared_and_a_dangling_reference(tmp_path):
     problems = A.verify(out, LOKF)
     assert any("slots still shared" in p and "license" in p for p in problems)
     assert any("Nonesuch" in p for p in problems)
+
+
+def _key_problems(tmp_path, text) -> list[str]:
+    """What verify() says of a copy written by hand, whatever adapt() would repair."""
+    out = tmp_path / "copy.yaml"
+    out.write_text(
+        "id: https://ex.org/k\nname: k\ndefault_prefix: k\nimports: [linkml:types, lokf]\n"
+        "prefixes: {k: https://ex.org/k/, linkml: https://w3id.org/linkml/}\n" + text, encoding="utf-8")
+    return A.verify(out, LOKF)
+
+
+@pytest.mark.parametrize(
+    "text, key, iris",
+    [
+        ("classes: {Release: {is_a: Concept, slots: [level]}, Alert: {is_a: Concept, attributes: {level: {slot_uri: k:alertLevel}}}}\n"
+         "slots: {level: {}}\n", "level",
+         ["https://ex.org/k/level (level)", "https://ex.org/k/alertLevel (Alert.level)"]),
+        ("classes: {Ticket: {is_a: Concept, attributes: {status: {}}}}\n", "status",
+         ["https://ex.org/k/status (Ticket.status)"]),
+        ("classes: {Ticket: {is_a: Concept, attributes: {Role: {}}}}\n", "Role",
+         ["http://schema.org/OrganizationRole (class Role)", "https://ex.org/k/Role (Ticket.Role)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [thing_status]}}\nslots: {thing_status: {alias: status}}\n",
+         "status", ["https://ex.org/k/thing_status (thing_status)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score]}, Other: {is_a: Thing, slot_usage: {score: {slot_uri: k:otherScore}}}}\n"
+         "slots: {score: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/otherScore (Other.score)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score, mark]}, Other: {is_a: Thing, slot_usage: {mark: {alias: score}}}}\n"
+         "slots: {score: {}, mark: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/mark (Other.mark)"]),
+    ],
+    ids=["a slot and an attribute", "lokf's slot", "lokf's class", "an alias", "an IRI in slot_usage", "an alias in slot_usage"],
+)
+def test_verify_refuses_a_key_with_two_iris(tmp_path, text, key, iris):
+    """A bundle's one JSON-LD context gives a key one IRI for every concept."""
+    problems = _key_problems(tmp_path, text)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"key {key} has 2 IRIs, and a bundle gives a key one: ")
+    assert all(iri in problems[0] for iri in iris)
+
+
+def test_verify_refuses_a_key_that_is_an_identifier_on_one_class_and_plain_on_another(tmp_path):
+    text = (
+        "classes:\n  Deployment: {is_a: Concept, slots: [handle]}\n"
+        "  Setting: {slots: [handle], slot_usage: {handle: {identifier: true}}}\nslots: {handle: {}}\n"
+    )
+    assert _key_problems(tmp_path, text) == [
+        "key handle is an identifier (class Setting, by slot_usage) and a plain slot (class Deployment), "
+        "and a bundle reads a key one way"
+    ]
+    # The identifier of every class that has the slot is one meaning.
+    assert _key_problems(tmp_path, text.replace("Deployment: {is_a: Concept, slots: [handle]}", "Deployment: {is_a: Concept}")) == []
+
+
+def test_verify_accepts_an_attribute_that_repeats_a_slots_iri(tmp_path):
+    text = (
+        "classes: {A: {is_a: Concept, slots: [level]}, B: {is_a: Concept, attributes: {level: {slot_uri: k:level}}}}\n"
+        "slots: {level: {}}\n"
+    )
+    assert _key_problems(tmp_path, text) == []
 
 
 def test_the_copy_is_a_domain_vocabulary_and_a_file_that_imports_it_is_another(tmp_path):
@@ -711,12 +901,12 @@ def test_cli_keep_is_reported_and_check_holds_the_copy_to_it(tmp_path):
     assert "--keep nonesuch: the source schema has no slot nonesuch" in result.output
 
 
-def test_cli_folds_an_attribute_and_warns_of_a_shadow(tmp_path):
+def test_cli_folds_one_attribute_and_renames_another(tmp_path):
     source, out = _folds_schema(tmp_path, _ATTRS), tmp_path / "copy.yaml"
     result = runner.invoke(app, ["adapt", str(source), "-o", str(out), "--fold", "Widget.size=version"])
     assert result.exit_code == 0, result.output
     assert "folded into LOKF's:      widget.label -> title, widget.size -> version" in result.output
-    assert "warning: attribute Gadget.description has the name of LOKF's description" in result.output
+    assert "renamed, IRIs kept:      description -> w_description" in result.output
 
 
 def test_cli_refuses_a_fold_it_cannot_make(tmp_path):

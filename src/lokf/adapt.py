@@ -13,14 +13,15 @@ schema as published, in seven mechanical moves:
 3. detach any slot that inherited from a dropped one, and demote every other
    type designator to an ordinary slot;
 4. rename every other shared name and pin its IRI, so biolink's ``name``
-   becomes ``biolink_name`` and still projects as ``rdfs:label``;
+   becomes ``biolink_name`` and still projects as ``rdfs:label``. A class
+   attribute and a slot's ``alias`` are frontmatter keys too, so they are
+   renamed as a slot is;
 5. fold a slot or class attribute into LOKF's when it means what one of
    LOKF's slots means: its IRI matches, or ``--fold`` names it. Unless
    ``--keep`` holds it back, drop it as step 2 does. Copy its constraints,
    such as ``required`` or ``pattern``, into a ``slot_usage`` on every class
    that used it, so those classes still enforce them;
-6. re-root the schema's top classes on ``Concept``, and warn of an
-   attribute on one of them that shadows a slot ``Concept`` lists;
+6. re-root the schema's top classes on ``Concept``;
 7. give classes CamelCase names and slots underscored ones: the forms ``type``,
    frontmatter keys and the JSON-LD context use.
 
@@ -501,54 +502,153 @@ def _default_curie_base(schema: dict) -> str:
     return base if base.endswith(("/", "#", "_", ":")) else base + "/"
 
 
+def _moved(definition: dict, old: str, new: str, pin: dict[str, str]) -> None:
+    """Record on *definition* that *old* is now *new*: *pin* writes out the IRI
+    that the old name gave it, the old name becomes an alias, and a ``name``
+    that it states follows, as LinkML wants that equal to its key."""
+    for key, iri in pin.items():
+        definition.setdefault(key, iri)
+    if "name" in definition:
+        definition["name"] = new
+    if old not in (definition.get("aliases") or []):
+        definition["aliases"] = [*(definition.get("aliases") or []), old]
+
+
 def rename_shared(schema: dict, shared: dict[str, list[str]], prefix: str) -> dict[str, str]:
     """Give every shared element another LinkML name and pin the IRI it had,
     explicitly where the schema left it to its default prefix. The old
     name goes to ``aliases``. Slots, types and subsets become
-    ``<prefix>_<name>``, classes and enums ``<Prefix><Name>``."""
+    ``<prefix>_<name>``, classes and enums ``<Prefix><Name>``. A class
+    attribute named like a slot is renamed with it."""
     base = _default_curie_base(schema)
     r = Renames()
     for section, names in shared.items():
+        holders = [schema.get(section) or {}]
+        if section == "slots":
+            holders += [cls["attributes"] for cls in (schema.get("classes") or {}).values() if cls.get("attributes")]
         for old in names:
-            definitions = []
-            if old in (schema.get(section) or {}):
-                elem = schema[section][old]
-                if not isinstance(elem, dict):
-                    elem = schema[section][old] = {}
-                definitions.append(elem)
-            if section == "slots":
-                for cls in (schema.get("classes") or {}).values():
-                    if old in (cls.get("attributes") or {}):
-                        attr = cls["attributes"][old]
-                        if not isinstance(attr, dict):
-                            attr = cls["attributes"][old] = {}
-                        attr.setdefault("slot_uri", f"{base}{underscore(old)}")
-                        definitions.append(attr)
-            elem = definitions[0]
-            if section == "slots":
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                elem.setdefault("slot_uri", f"{base}{underscore(old)}")
-                r.slots[old] = new
-            elif section == "subsets":
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                r.subsets[old] = new
-            elif section == "types":
-                # A type's `uri` is its datatype, which `typeof` supplies; nothing to pin.
-                new = f"{underscore(prefix)}_{underscore(old)}"
-                r.elements[old] = new
-            else:
+            if section in ("classes", "enums"):
                 new = f"{camelcase(prefix)}{camelcase(old)}"
-                uri_key = {"classes": "class_uri", "enums": "enum_uri"}[section]
-                elem.setdefault(uri_key, f"{base}{camelcase(old)}")
-                r.elements[old] = new
+                pin = {"class_uri" if section == "classes" else "enum_uri": f"{base}{camelcase(old)}"}
+            else:
+                # A type's `uri` is its datatype, which `typeof` supplies, and a subset has no IRI to pin.
+                new = f"{underscore(prefix)}_{underscore(old)}"
+                pin = {"slot_uri": f"{base}{underscore(old)}"} if section == "slots" else {}
+            getattr(r, section if section in ("slots", "subsets") else "elements")[old] = new
             if new in (_with_attributes(schema).get(section) or {}):
                 raise ValueError(f"cannot rename {section[:-1]} {old!r} to {new!r}: the source schema has one")
-            for definition in definitions:
-                aliases = list(definition.get("aliases") or [])
-                if old not in aliases:
-                    definition["aliases"] = aliases + [old]
+            for holder in holders:
+                if old in holder:
+                    if not isinstance(holder[old], dict):
+                        holder[old] = {}
+                    _moved(holder[old], old, new, pin)
     rewrite_refs(schema, r)
     return {**r.elements, **r.slots, **r.subsets}
+
+
+def _attributes(schema: dict) -> list[tuple[str, str, dict]]:
+    """Every class attribute, as (class, name, definition)."""
+    return [
+        (cname, name, attr if isinstance(attr, dict) else {}) for cname, cls in (schema.get("classes") or {}).items()
+        for name, attr in ((cls or {}).get("attributes") or {}).items()
+    ]
+
+
+def _takes_lokfs_key(key: str, name: str, slot: dict, schema: dict, lokf: dict) -> bool:
+    """Whether the slot or attribute *name*, written under *key*, would change
+    what a key of LOKF's means. A bundle has one JSON-LD context, so it would
+    for every concept. One with the IRI of LOKF's slot of that name is the
+    same term, and does not."""
+    if not shared_names({"slots": {key: slot}}, lokf):
+        return False
+    theirs = ((lokf.get("slots") or {}).get(key) or {}).get("slot_uri")
+    ours = slot.get("slot_uri") or f"{_default_curie_base(schema)}{underscore(name)}"
+    prefixes = {**(lokf.get("prefixes") or {}), **(schema.get("prefixes") or {})}
+    return not theirs or _expand(ours, prefixes) != _expand(theirs, lokf.get("prefixes") or {})
+
+
+def _heirs(classes: dict, cname: str, attr: str) -> set[str]:
+    """The class *cname* and every class that inherits its attribute *attr*."""
+    heirs, grew = {cname}, True
+    while grew:
+        more = {n for n, c in classes.items() if n not in heirs and isinstance(c, dict)
+                and heirs & {c.get("is_a"), *(c.get("mixins") or [])} and attr not in (c.get("attributes") or {})}
+        heirs |= more
+        grew = bool(more)
+    return heirs
+
+
+def rename_attributes(schema: dict, places: list[tuple[str, str]], prefix: str) -> dict[str, str]:
+    """Rename each class attribute in *places* as :func:`rename_shared` renames
+    a slot. A slot of the same name keeps its own, so only the class and those
+    that inherit the attribute have their references followed."""
+    classes = schema.get("classes") or {}
+    slots = schema.get("slots") or {}
+    base = _default_curie_base(schema)
+    renamed = {}
+    for cname, old in places:
+        new = f"{underscore(prefix)}_{underscore(old)}"
+        if new in slots or new in classes[cname]["attributes"]:
+            raise ValueError(f"cannot rename attribute {cname}.{old} to {new!r}: the source schema has one")
+        attr = classes[cname]["attributes"][old]
+        attr = classes[cname]["attributes"][old] = dict(attr) if isinstance(attr, dict) else {}
+        _moved(attr, old, new, {"slot_uri": f"{base}{underscore(old)}"})
+        for user in _heirs(classes, cname, old):
+            # A class lists slots under `slots`, never an attribute.
+            part = {"classes": {user: {k: v for k, v in classes[user].items() if k != "slots"}}}
+            rewrite_refs(part, Renames(slots={old: new}))
+            classes[user].update(part["classes"][user])
+        renamed[old] = new
+    return renamed
+
+
+def rename_aliases(schema: dict, lokf: dict, prefix: str) -> dict[str, str]:
+    """Rename each ``alias`` that takes a key of LOKF's: LinkML writes a slot
+    under its alias when it has one."""
+    renamed = {}
+    slots = [(n, s) for n, s in (schema.get("slots") or {}).items() if isinstance(s, dict)]
+    for name, slot in (*slots, *((n, a) for _, n, a in _attributes(schema))):
+        alias = slot.get("alias")
+        if alias and _takes_lokfs_key(alias, name, slot, schema, lokf):
+            slot["alias"] = renamed[alias] = f"{underscore(prefix)}_{underscore(alias)}"
+            slot["aliases"] = list(dict.fromkeys([*(slot.get("aliases") or []), alias]))
+    return renamed
+
+
+def free_the_twins(schema: dict, prefix: str) -> dict[str, str]:
+    """Rename what is called ``id`` or ``type`` and is neither. :func:`drop_twins`
+    lists LOKF's ``id`` and ``type`` on the schema's classes, where a plain
+    attribute of that name, or a plain slot beside an identifier of another
+    name, would then be taken for LOKF's."""
+    def twin(name: str, slot: dict) -> str | None:
+        if slot.get("identifier"):
+            return "id"
+        return "type" if slot.get("slot_uri") in _RDF_TYPE or (
+            slot.get("designates_type") and underscore(name) == "type") else None
+
+    def plain(name: str) -> bool:
+        return name in slots and not twin(name, slots[name])
+
+    slots = {n: s or {} for n, s in (schema.get("slots") or {}).items()}
+    taken = {t for n, s in slots.items() if (t := twin(n, s)) and n != t}
+    taken |= {"id" for _, _, a in _attributes(schema) if a.get("identifier")}
+    renamed: dict[str, str] = {}
+    for name in sorted(n for n in taken if plain(n)):
+        # A class whose identifier is an attribute of this name means that one
+        # by it, and so do its heirs: the rename of the plain slot passes them by.
+        classes = schema.get("classes") or {}
+        theirs = {
+            heir: deepcopy(classes[heir]) for c, n, a in _attributes(schema) if n == name and a.get("identifier")
+            for heir in _heirs(classes, c, n)
+        }
+        renamed.update(rename_shared(schema, {"slots": [name]}, prefix))
+        schema["classes"].update(theirs)
+    # A plain slot left here is renamed as shared, and takes the attributes of its name along.
+    renamed.update(rename_attributes(schema, [
+        (c, n) for c, n, a in _attributes(schema)
+        if underscore(n) in ("id", "type") and not plain(n) and not twin(n, a)
+    ], prefix))
+    return renamed
 
 
 def _expand(curie: str, prefixes: dict) -> str:
@@ -871,7 +971,10 @@ def fold_twins(schema: dict, folds: dict[str, str], renamed: dict[str, str] | No
     for key, target in folds.items():
         if "." in key:
             cname, aname = key.split(".", 1)
-            located[renamed.get(cname, cname), renamed.get(aname, aname)] = (key, target)
+            # Under either name: an attribute of the same name on another class
+            # may have been renamed, and this one not.
+            for name in (aname, renamed.get(aname, aname)):
+                located[renamed.get(cname, cname), name] = (key, target)
     for cname, cls in classes.items():
         attrs = cls.get("attributes") or {}
         for aname in list(attrs):
@@ -931,37 +1034,6 @@ def reroot(schema: dict, roots: list[str]) -> list[str]:
     return had_tree_root
 
 
-def find_shadows(schema: dict, lokf: dict, roots: list[str]) -> list[str]:
-    """Warnings for an attribute on a class in *roots*, or under one, that
-    has the name of a slot ``Concept`` lists but not its IRI (a fold took
-    those). SchemaView keeps the imported slot, so the attribute overrides
-    nothing; it shadows LOKF's slot on its class alone, and a record of that
-    class writes the attribute. Its name is the key such a record writes, so
-    nothing is renamed, only reported."""
-    classes = schema.get("classes") or {}
-    concept = set(((lokf.get("classes") or {}).get("Concept") or {}).get("slots") or [])
-    under = set(roots)
-    grew = True
-    while grew:
-        grew = False
-        for name, cls in classes.items():
-            if name not in under and isinstance(cls, dict) and cls.get("is_a") in under:
-                under.add(name)
-                grew = True
-    out = []
-    for name, cls in classes.items():
-        if name not in under:
-            continue
-        for attr in (cls.get("attributes") or {}):
-            hit = next((s for s in (attr, underscore(attr)) if s in concept), None)
-            if hit:
-                out.append(
-                    f"attribute {name}.{attr} has the name of LOKF's {hit} but not its IRI, and shadows it "
-                    f"on {name}; --fold {name}.{attr}={hit} folds it"
-                )
-    return out
-
-
 def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str, str]]:
     """Class names in CamelCase and slot names underscored: LinkML's canonical
     forms, which OKF's ``type``, frontmatter keys and the JSON-LD context use.
@@ -991,13 +1063,80 @@ def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str
 
 # --- verify -------------------------------------------------------------------
 
+def _iri(view, element) -> str:
+    """The element's IRI as LinkML's generators write it. SchemaView puts a
+    colon after a ``default_prefix`` that is an IRI; the generators do not."""
+    return view.get_uri(element, expand=True).replace("/:", "/").replace("#:", "#")
+
+
+def _key_problems(view) -> list[str]:
+    """The frontmatter keys that the loaded copy gives two meanings.
+
+    A bundle has one JSON-LD context, so a key has one IRI for every concept,
+    whatever its class. LinkML lets each class give an attribute an IRI of its
+    own, and lets a class give a slot another IRI, or make it its identifier,
+    in ``slot_usage``. The
+    context then keeps one of the meanings, and the bundle projects the
+    others wrongly with no error."""
+    own = view.schema
+    iris: dict[str, dict[str, list[str]]] = {}
+    identifies: dict[str, str] = {}  # key -> what makes it an identifier
+    plain: dict[str, str] = {}  # key -> where the copy has it as a plain slot
+    declared: set[str] = set()  # the keys the copy itself declares
+
+    def add(key: str, element, where: str) -> None:
+        iris.setdefault(key, {}).setdefault(_iri(view, element), []).append(where)
+
+    # A slot that a class makes its identifier in slot_usage, and the class.
+    by_usage = {
+        name: cname for cname, cls in own.classes.items()
+        for name, usage in cls.slot_usage.items() if usage.identifier
+    }
+    places = [(name, slot, name in own.slots) for name, slot in view.all_slots(attributes=False).items()]
+    for cname, cls in view.all_classes().items():
+        add(camelcase(cname), cls, f"class {cname}")
+        places += [(f"{cname}.{a}", view.induced_slot(a, cname), cname in own.classes) for a in cls.attributes]
+        # A slot_usage can give a slot another IRI, or another key, on its class.
+        places += [
+            (f"{cname}.{s}", view.induced_slot(s, cname), cname in own.classes)
+            for s, usage in cls.slot_usage.items() if (usage.slot_uri or usage.alias) and s not in cls.attributes
+        ]
+    for where, slot, ours in places:
+        key = slot.alias or underscore(slot.name)
+        add(key, slot, where)
+        if ours:
+            declared.add(key)
+        if slot.identifier:
+            identifies.setdefault(key, where if "." in where else f"slot {where}")
+        elif slot.name in by_usage:
+            holder = next((c for c in view.all_classes() if slot.name in view.class_slots(c)
+                           and not view.induced_slot(slot.name, c).identifier), None)
+            if holder:
+                identifies.setdefault(key, f"class {by_usage[slot.name]}, by slot_usage")
+                plain.setdefault(key, f"class {holder}")
+        elif ours:
+            plain.setdefault(key, where if "." in where else f"slot {where}")
+    problems = []
+    for key in sorted(declared):
+        if len(iris[key]) > 1:
+            said = " and ".join(f"{iri} ({', '.join(where)})" for iri, where in iris[key].items())
+            problems.append(f"key {key} has {len(iris[key])} IRIs, and a bundle gives a key one: {said}")
+        elif key in identifies and key in plain:
+            problems.append(
+                f"key {key} is an identifier ({identifies[key]}) and a plain slot ({plain[key]}), "
+                "and a bundle reads a key one way"
+            )
+    return problems
+
+
 def verify(
     adapted: pathlib.Path, lokf: pathlib.Path,
     *, beside: list[str | pathlib.Path] | tuple[str | pathlib.Path, ...] = (),
 ) -> list[str]:
     """Load the copy beside *lokf* with SchemaView and report what does not
     hold: a reference no schema defines, a name still shared, a class that
-    lists LOKF's ``id`` but does not descend from ``Concept``. *beside*
+    lists LOKF's ``id`` but does not descend from ``Concept``, a frontmatter
+    key with two meanings (:func:`_key_problems`). *beside*
     adds other domain vocabularies to the load and checks their element and
     attribute names and prefix bindings for collisions."""
     from linkml_runtime.utils.schemaview import SchemaView
@@ -1057,7 +1196,9 @@ def verify(
             for ref in (*ranges_of(slot), slot.domain, slot.is_a):
                 if ref and view.get_element(ref) is None:
                     problems.append(f"slot {sname}: {ref} is not defined")
-    return problems
+        # The keys are read only from a copy that holds otherwise: a reference
+        # nothing defines would stop SchemaView here.
+        return problems or _key_problems(view)
 
 
 # --- the whole thing -----------------------------------------------------------
@@ -1116,6 +1257,20 @@ def adapt(
     )
 
     prefix = prefix or schema.get("default_prefix") or vocab.stem
+    freed: dict[str, str] = {}
+    try:
+        freed = free_the_twins(schema, prefix)
+    except ValueError as exc:
+        report.problems.append(str(exc))
+    if freed:
+        # --fold and --keep name a slot or an attribute as the source does.
+        present = {*(schema.get("slots") or {}), *(f"{camelcase(c)}.{n}" for c, n, _ in _attributes(schema))}
+
+        def now(want: str) -> str:
+            cname, dot, name = want.rpartition(".")
+            return want if f"{camelcase(cname)}{dot}{name}" in present else f"{cname}{dot}{freed.get(name, name)}"
+
+        folds, keep = {now(k): v for k, v in (folds or {}).items()}, [now(k) for k in keep]
     report.dropped, report.detached = drop_twins(schema)
     fold, report.kept, problems = find_folds(schema, lokf_dict, folds, keep, report.dropped, lokf_path.name)
     report.problems.extend(problems)
@@ -1126,8 +1281,18 @@ def adapt(
         for section, names in shared_names(schema, lokf_dict).items()
         if (kept := [n for n in names if not (section == "slots" and n in fold)])
     }
+    # rename_shared takes the attributes named like a slot it renames.
+    attributes = [
+        (c, n) for c, n, a in _attributes(schema)
+        if n not in shared.get("slots", []) and f"{c}.{n}" not in fold
+        and _takes_lokfs_key(n, n, a, schema, lokf_dict)
+    ]
     try:
-        report.renamed = rename_shared(schema, shared, prefix)
+        attrs = rename_attributes(schema, attributes, prefix)
+        tops = rename_shared(schema, shared, prefix)
+        # A class and an attribute can have one name: the report then says whose the attribute is.
+        placed = {(f"{c}.{n}" if n in tops else n): attrs[n] for c, n in attributes}
+        report.renamed = {**freed, **placed, **tops, **rename_aliases(schema, lokf_dict, prefix)}
     except ValueError as exc:
         report.problems.append(str(exc))
     report.folded_into = fold_twins(schema, fold, report.renamed, lokf_dict)
@@ -1165,7 +1330,6 @@ def adapt(
 
     report.roots = [final(n) for n in chosen]
     report.tree_roots = [final(n) for n in had_tree_root]
-    report.warnings = find_shadows(schema, lokf_dict, report.roots)
 
     schema["name"] = name or f"{vocab.stem}_lokf"
     if "id" in schema:
