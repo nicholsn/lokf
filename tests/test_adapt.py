@@ -549,6 +549,124 @@ def test_verify_reports_a_name_still_shared_and_a_dangling_reference(tmp_path):
     assert any("Nonesuch" in p for p in problems)
 
 
+def _written(tmp_path, text) -> pathlib.Path:
+    """The copy of the schema in *text*, beside the pinned lokf.yaml."""
+    (tmp_path / "lokf.yaml").write_text(LOKF.read_text(encoding="utf-8"), encoding="utf-8")
+    schema, report = A.adapt(_folds_schema(tmp_path, text), name="copy")
+    assert report.problems == []
+    out = tmp_path / "copy.yaml"
+    out.write_text(A.dump(schema, A.header(report)), encoding="utf-8")
+    return out
+
+
+_THING = "classes: {thing: {slots: [code, label]}}\nslots: {code: {identifier: true}, label: {}}\n"
+
+
+def test_a_type_that_linkml_defines_another_way_is_renamed(tmp_path):
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    from lokf.schema import schema_context
+
+    out = _written(tmp_path, (
+        "id: https://ex.org/o\nname: o\ndefault_prefix: o\ndefault_range: string\n"
+        "prefixes: {o: https://ex.org/o/, xsd: 'http://www.w3.org/2001/XMLSchema#'}\n"
+        "types: {string: {base: str, uri: xsd:string}}\n" + _THING
+    ))
+    assert A.verify(out, LOKF) == []
+    schema = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert schema["types"] == {"o_string": {"base": "str", "uri": "xsd:string", "aliases": ["string"]}}
+    view = SchemaView(str(out), importmap={"lokf": str(LOKF.with_suffix(""))})
+    assert view.induced_slot("label", "Thing").range == "o_string"
+    assert schema_context(out)["label"]["@id"] == "https://ex.org/o/label"  # LinkML builds it
+
+
+def test_a_type_that_repeats_linkmls_definition_keeps_its_name():
+    from linkml_runtime.linkml_model import linkml_files as files
+
+    types = yaml.safe_load(pathlib.Path(files.LOCAL_PATH_FOR(files.Source.TYPES, files.Format.YAML)).read_text())["types"]
+    assert A.redefined_types({"types": {"date": types["date"], "time": {"typeof": "string"}, "mine": {}}}) == ["time"]
+
+
+def test_a_schema_that_binds_no_prefix_gets_the_linkml_one(tmp_path):
+    from lokf.schema import schema_context
+
+    out = _written(tmp_path, "id: https://ex.org/p\nname: p\nimports: [linkml:types]\n" + _THING)
+    assert A.verify(out, LOKF) == []
+    # The prefix of its own covers the IRIs the copy pins, so LinkML's generators do not warn of each.
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["prefixes"] == {
+        "linkml": "https://w3id.org/linkml/", "f": "https://ex.org/p/"}  # named as a renamed element is, after f.yaml
+    context = schema_context(out)
+    assert (context["f"], context["label"]["@id"]) == ("https://ex.org/p/", "f:label")
+
+
+def test_a_prefix_of_its_own_does_not_take_the_name_of_a_key(tmp_path):
+    """One context holds prefixes and keys, and LinkML's generator does not end on a prefix named as a key is."""
+    from lokf.schema import schema_context
+
+    out = _written(tmp_path, (
+        "id: https://ex.org/p\nname: p\nimports: [linkml:types]\n"
+        "classes: {thing: {slots: [code, f]}}\nslots: {code: {identifier: true}, f: {}}\n"
+    ))
+    assert A.verify(out, LOKF) == []
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["prefixes"] == {"linkml": "https://w3id.org/linkml/"}
+    assert schema_context(out)["f"]["@id"] == "https://ex.org/p/f"
+
+
+@pytest.mark.parametrize("head", ["id: p\nname: p\n", "id: https://ex.org/p\nname: p\ndefault_prefix: unbound\n"])
+def test_verify_refuses_a_default_prefix_that_has_no_namespace(tmp_path, head):
+    out = _written(tmp_path, head + "imports: [linkml:types]\n" + _THING)
+    default = "unbound" if "unbound" in head else "p-lokf/"
+    assert A.verify(out, LOKF) == [
+        f"the copy's default prefix is {default}, which is not an IRI and is not a prefix that the copy binds; "
+        "give the source schema an `id` that is an IRI, or bind its `default_prefix`"
+    ]
+
+
+def test_verify_refuses_a_prefix_that_lokf_binds_to_another_namespace(tmp_path):
+    out = _written(tmp_path, (
+        "id: https://ex.org/hr\nname: hr\ndefault_prefix: hr\nimports: [linkml:types]\n"
+        "prefixes: {hr: https://ex.org/hr/, org: https://ex.org/chart/}\n" + _THING
+    ))
+    assert A.verify(out, LOKF) == [
+        "prefix 'org' is https://ex.org/chart/ in the copy and http://www.w3.org/ns/org# in lokf, which it imports; "
+        "LinkML takes one binding for a prefix, so bind https://ex.org/chart/ to another name in the source schema"
+    ]
+
+
+def test_a_prefix_bound_to_the_other_form_of_lokfs_namespace_is_bound_as_lokf_binds_it(tmp_path):
+    """schema.org publishes its terms at http and at https, and LinkML refuses two bindings of one prefix."""
+    from lokf.schema import schema_context
+
+    source = tmp_path / "s.yaml"
+    (tmp_path / "lokf.yaml").write_text(LOKF.read_text(encoding="utf-8"), encoding="utf-8")
+    source.write_text(
+        "id: https://ex.org/s\nname: s\ndefault_prefix: s\nimports: [linkml:types]\n"
+        "prefixes: {s: https://ex.org/s/, schema: https://schema.org/}\n"
+        "classes: {thing: {slots: [code, label]}}\nslots: {code: {identifier: true}, label: {slot_uri: schema:alternateName}}\n",
+        encoding="utf-8")
+    schema, report = A.adapt(source, lokf=LOKF)
+    assert schema["prefixes"]["schema"] == "http://schema.org/"
+    assert report.warnings == [
+        "prefix schema is bound to http://schema.org/, as lokf.yaml binds it; the schema's https://schema.org/ names the same terms"
+    ]
+    out = tmp_path / "s_lokf.yaml"
+    out.write_text(A.dump(schema, A.header(report)), encoding="utf-8")
+    assert A.verify(out, LOKF) == []
+    context = schema_context(out)
+    assert (context["schema"], context["label"]["@id"]) == ("http://schema.org/", "schema:alternateName")
+
+
+@pytest.mark.parametrize("mark", ["identifier", "key"])
+def test_verify_refuses_a_concept_class_with_an_identifier_beside_lokfs(tmp_path, mark):
+    out = _written(tmp_path, (
+        "id: https://ex.org/s\nname: s\ndefault_prefix: s\nimports: [linkml:types]\n"
+        "prefixes: {s: https://ex.org/s/}\n"
+        "classes: {setting: {slots: [code, handle], slot_usage: {handle: {%s: true}}}, note: {slots: [code, handle]}}\n"
+        "slots: {code: {identifier: true}, handle: {}}\n" % mark
+    ))
+    assert A.verify(out, LOKF) == ["class Setting has 2 identifiers or keys, and LinkML allows one: id, handle"]
+
+
 def test_the_copy_is_a_domain_vocabulary_and_a_file_that_imports_it_is_another(tmp_path):
     copy, kb = _adapted(tmp_path), _bundle(tmp_path)
     for schema in (copy, _domain(tmp_path)):
