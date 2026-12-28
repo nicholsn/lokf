@@ -592,8 +592,24 @@ def test_a_schema_that_binds_no_prefix_gets_the_linkml_one(tmp_path):
 
     out = _written(tmp_path, "id: https://ex.org/p\nname: p\nimports: [linkml:types]\n" + _THING)
     assert A.verify(out, LOKF) == []
+    # The prefix of its own covers the IRIs the copy pins, so LinkML's generators do not warn of each.
+    assert yaml.safe_load(out.read_text(encoding="utf-8"))["prefixes"] == {
+        "linkml": "https://w3id.org/linkml/", "f": "https://ex.org/p/"}  # named as a renamed element is, after f.yaml
+    context = schema_context(out)
+    assert (context["f"], context["label"]["@id"]) == ("https://ex.org/p/", "f:label")
+
+
+def test_a_prefix_of_its_own_does_not_take_the_name_of_a_key(tmp_path):
+    """One context holds prefixes and keys, and LinkML's generator does not end on a prefix named as a key is."""
+    from lokf.schema import schema_context
+
+    out = _written(tmp_path, (
+        "id: https://ex.org/p\nname: p\nimports: [linkml:types]\n"
+        "classes: {thing: {slots: [code, f]}}\nslots: {code: {identifier: true}, f: {}}\n"
+    ))
+    assert A.verify(out, LOKF) == []
     assert yaml.safe_load(out.read_text(encoding="utf-8"))["prefixes"] == {"linkml": "https://w3id.org/linkml/"}
-    assert schema_context(out)["label"]["@id"] == "https://ex.org/p/label"
+    assert schema_context(out)["f"]["@id"] == "https://ex.org/p/f"
 
 
 def test_verify_refuses_a_prefix_that_lokf_binds_to_another_namespace(tmp_path):
@@ -602,9 +618,32 @@ def test_verify_refuses_a_prefix_that_lokf_binds_to_another_namespace(tmp_path):
         "prefixes: {hr: https://ex.org/hr/, org: https://ex.org/chart/}\n" + _THING
     ))
     assert A.verify(out, LOKF) == [
-        "prefix 'org' is https://ex.org/chart/ in the copy and http://www.w3.org/ns/org# in lokf; "
-        "use distinct prefix bindings"
+        "prefix 'org' is https://ex.org/chart/ in the copy and http://www.w3.org/ns/org# in lokf, which it imports; "
+        "LinkML takes one binding for a prefix, so bind https://ex.org/chart/ to another name in the source schema"
     ]
+
+
+def test_a_prefix_bound_to_the_other_form_of_lokfs_namespace_is_bound_as_lokf_binds_it(tmp_path):
+    """schema.org publishes its terms at http and at https, and LinkML refuses two bindings of one prefix."""
+    from lokf.schema import schema_context
+
+    source = tmp_path / "s.yaml"
+    (tmp_path / "lokf.yaml").write_text(LOKF.read_text(encoding="utf-8"), encoding="utf-8")
+    source.write_text(
+        "id: https://ex.org/s\nname: s\ndefault_prefix: s\nimports: [linkml:types]\n"
+        "prefixes: {s: https://ex.org/s/, schema: https://schema.org/}\n"
+        "classes: {thing: {slots: [code, label]}}\nslots: {code: {identifier: true}, label: {slot_uri: schema:alternateName}}\n",
+        encoding="utf-8")
+    schema, report = A.adapt(source, lokf=LOKF)
+    assert schema["prefixes"]["schema"] == "http://schema.org/"
+    assert report.warnings == [
+        "prefix schema is bound to http://schema.org/, as lokf.yaml binds it; the schema's https://schema.org/ names the same terms"
+    ]
+    out = tmp_path / "s_lokf.yaml"
+    out.write_text(A.dump(schema, A.header(report)), encoding="utf-8")
+    assert A.verify(out, LOKF) == []
+    context = schema_context(out)
+    assert (context["schema"], context["label"]["@id"]) == ("http://schema.org/", "schema:alternateName")
 
 
 @pytest.mark.parametrize("mark", ["identifier", "key"])

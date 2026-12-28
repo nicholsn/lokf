@@ -1013,8 +1013,9 @@ def _load_problems(view) -> list[str]:
         for schema in schemas:
             theirs = schema.prefixes[name].prefix_reference if name in schema.prefixes else ours
             if theirs != ours:
-                problems.append(f"prefix {name!r} is {ours} in the copy and {theirs} in {schema.name}; "
-                                "use distinct prefix bindings")
+                problems.append(
+                    f"prefix {name!r} is {ours} in the copy and {theirs} in {schema.name}, which it imports; "
+                    f"LinkML takes one binding for a prefix, so bind {ours} to another name in the source schema")
                 break
     keyed = {name for name, slot in view.all_slots().items() if slot.identifier or slot.key}
     for cls in view.schema.classes.values():
@@ -1211,8 +1212,26 @@ def adapt(
 
     # A copy that binds no prefix cannot be read beside lokf.yaml, and this one
     # imports linkml:types.
-    schema["prefixes"] = {**(schema.get("prefixes") or {})}
-    schema["prefixes"].setdefault("linkml", "https://w3id.org/linkml/")
+    bound = schema["prefixes"] = {**(schema.get("prefixes") or {})}
+    bound.setdefault("linkml", "https://w3id.org/linkml/")
+    # A JSON-LD context holds prefixes and keys together, so a prefix cannot have the name of a key or a class.
+    terms = {
+        term for both in (_with_attributes(schema), lokf_dict) for section in _SECTIONS
+        for name, element in (both.get(section) or {}).items()
+        for term in (name, isinstance(element, dict) and element.get("alias"))
+    }
+    if not schema.get("default_prefix") and schema.get("id") and underscore(prefix) not in terms:
+        # Its IRIs are pinned in full. LinkML's generators warn of each one that no prefix covers.
+        bound.setdefault(underscore(prefix), _default_curie_base(schema))
+    # LinkML takes one binding for a prefix, over the copy and what it imports.
+    # A namespace that its owner publishes in two forms is bound as LOKF binds it.
+    same = {form: forms for forms in _IRI_SYNONYMS for form in forms}
+    for pfx, theirs in (lokf_dict.get("prefixes") or {}).items():
+        ours, theirs = (v.get("prefix_reference") if isinstance(v, dict) else v for v in (bound.get(pfx), theirs))
+        if ours != theirs and ours in same.get(theirs, ()):
+            bound[pfx] = theirs
+            report.warnings.append(
+                f"prefix {pfx} is bound to {theirs}, as {lokf_path.name} binds it; the schema's {ours} names the same terms")
     schema["name"] = name or f"{vocab.stem}_lokf"
     if "id" in schema:
         schema["id"] = f"{str(schema['id']).rstrip('/#')}-lokf"

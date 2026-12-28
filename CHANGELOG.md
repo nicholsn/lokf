@@ -18,7 +18,10 @@ with the 0.x caveat that a minor release may tighten validation.
 - `lokf adapt` no longer verifies a copy that `lokf validate --schema` cannot
   load. It refuses a prefix that `lokf.yaml` binds to another namespace and a
   class with two identifiers. It renames a type that `linkml:types` defines in
-  another way, and binds the `linkml` prefix in every copy.
+  another way, and binds the `linkml` prefix in every copy. A prefix bound to
+  `https://schema.org/` is bound as `lokf.yaml` binds it, and the report says
+  so. A schema with no `default_prefix` gets a prefix for the IRIs the copy
+  pins, so LinkML no longer warns of each.
 
 ## [0.13.0] — 2026-12-24
 
