@@ -1005,7 +1005,8 @@ def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str
 def _load_problems(view) -> list[str]:
     """What SchemaView loads and LinkML's generators refuse, so that the copy
     would fail the first time a bundle uses it: a prefix bound to two
-    namespaces, and a class with two identifiers."""
+    namespaces, a default prefix with no namespace, and a class with two
+    identifiers."""
     problems = []
     schemas = [view.schema_map[name] for name in view.imports_closure()]
     for name, prefix in view.schema.prefixes.items():
@@ -1017,6 +1018,11 @@ def _load_problems(view) -> list[str]:
                     f"prefix {name!r} is {ours} in the copy and {theirs} in {schema.name}, which it imports; "
                     f"LinkML takes one binding for a prefix, so bind {ours} to another name in the source schema")
                 break
+    default = view.schema.default_prefix
+    if default and "://" not in default and not any(default in schema.prefixes for schema in [view.schema, *schemas]):
+        problems.append(
+            f"the copy's default prefix is {default}, which is not an IRI and is not a prefix that the copy binds; "
+            "give the source schema an `id` that is an IRI, or bind its `default_prefix`")
     keyed = {name for name, slot in view.all_slots().items() if slot.identifier or slot.key}
     for cls in view.schema.classes.values():
         keyed |= {name for name, usage in cls.slot_usage.items() if usage.identifier or usage.key}

@@ -612,6 +612,16 @@ def test_a_prefix_of_its_own_does_not_take_the_name_of_a_key(tmp_path):
     assert schema_context(out)["f"]["@id"] == "https://ex.org/p/f"
 
 
+@pytest.mark.parametrize("head", ["id: p\nname: p\n", "id: https://ex.org/p\nname: p\ndefault_prefix: unbound\n"])
+def test_verify_refuses_a_default_prefix_that_has_no_namespace(tmp_path, head):
+    out = _written(tmp_path, head + "imports: [linkml:types]\n" + _THING)
+    default = "unbound" if "unbound" in head else "p-lokf/"
+    assert A.verify(out, LOKF) == [
+        f"the copy's default prefix is {default}, which is not an IRI and is not a prefix that the copy binds; "
+        "give the source schema an `id` that is an IRI, or bind its `default_prefix`"
+    ]
+
+
 def test_verify_refuses_a_prefix_that_lokf_binds_to_another_namespace(tmp_path):
     out = _written(tmp_path, (
         "id: https://ex.org/hr\nname: hr\ndefault_prefix: hr\nimports: [linkml:types]\n"
