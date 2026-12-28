@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` refuses a copy in which one frontmatter key has two IRIs, or
+  is an identifier on one class and a plain slot on another. Such a copy
+  passed, and a bundle under it projected wrong RDF with no error.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

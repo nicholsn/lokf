@@ -438,7 +438,9 @@ def test_an_attribute_folds_by_iri_as_an_identifier_attribute_is_dropped(tmp_pat
     assert widget["attributes"] == {"size": {"range": "string"}}
     assert widget["slots"] == ["id", "title"]
     assert widget["slot_usage"] == {"title": {"required": True}}
-    view = _view_beside_lokf(tmp_path, _folds_schema(tmp_path, _ATTRS))
+    # The description attributes would be refused at verify: a key with two IRIs.
+    source = _folds_schema(tmp_path, _ATTRS.replace("description: {}", "colour: {}"))
+    view = _view_beside_lokf(tmp_path, source)
     assert view.induced_slot("title", "Widget").required is True
 
 
@@ -547,6 +549,65 @@ def test_verify_reports_a_name_still_shared_and_a_dangling_reference(tmp_path):
     problems = A.verify(out, LOKF)
     assert any("slots still shared" in p and "license" in p for p in problems)
     assert any("Nonesuch" in p for p in problems)
+
+
+def _key_problems(tmp_path, text) -> list[str]:
+    """What verify() says of a copy written by hand, whatever adapt() would repair."""
+    out = tmp_path / "copy.yaml"
+    out.write_text(
+        "id: https://ex.org/k\nname: k\ndefault_prefix: k\nimports: [linkml:types, lokf]\n"
+        "prefixes: {k: https://ex.org/k/, linkml: https://w3id.org/linkml/}\n" + text, encoding="utf-8")
+    return A.verify(out, LOKF)
+
+
+@pytest.mark.parametrize(
+    "text, key, iris",
+    [
+        ("classes: {Release: {is_a: Concept, slots: [level]}, Alert: {is_a: Concept, attributes: {level: {slot_uri: k:alertLevel}}}}\n"
+         "slots: {level: {}}\n", "level",
+         ["https://ex.org/k/level (level)", "https://ex.org/k/alertLevel (Alert.level)"]),
+        ("classes: {Ticket: {is_a: Concept, attributes: {status: {}}}}\n", "status",
+         ["https://ex.org/k/status (Ticket.status)"]),
+        ("classes: {Ticket: {is_a: Concept, attributes: {Role: {}}}}\n", "Role",
+         ["http://schema.org/OrganizationRole (class Role)", "https://ex.org/k/Role (Ticket.Role)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [thing_status]}}\nslots: {thing_status: {alias: status}}\n",
+         "status", ["https://ex.org/k/thing_status (thing_status)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score]}, Other: {is_a: Thing, slot_usage: {score: {slot_uri: k:otherScore}}}}\n"
+         "slots: {score: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/otherScore (Other.score)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score, mark]}, Other: {is_a: Thing, slot_usage: {mark: {alias: score}}}}\n"
+         "slots: {score: {}, mark: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/mark (Other.mark)"]),
+    ],
+    ids=["a slot and an attribute", "lokf's slot", "lokf's class", "an alias", "an IRI in slot_usage", "an alias in slot_usage"],
+)
+def test_verify_refuses_a_key_with_two_iris(tmp_path, text, key, iris):
+    """A bundle's one JSON-LD context gives a key one IRI for every concept."""
+    problems = _key_problems(tmp_path, text)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"key {key} has 2 IRIs, and a bundle gives a key one: ")
+    assert all(iri in problems[0] for iri in iris)
+
+
+def test_verify_refuses_a_key_that_is_an_identifier_on_one_class_and_plain_on_another(tmp_path):
+    text = (
+        "classes:\n  Deployment: {is_a: Concept, slots: [handle]}\n"
+        "  Setting: {slots: [handle], slot_usage: {handle: {identifier: true}}}\nslots: {handle: {}}\n"
+    )
+    assert _key_problems(tmp_path, text) == [
+        "key handle is an identifier (class Setting, by slot_usage) and a plain slot (class Deployment), "
+        "and a bundle reads a key one way"
+    ]
+    # The identifier of every class that has the slot is one meaning.
+    assert _key_problems(tmp_path, text.replace("Deployment: {is_a: Concept, slots: [handle]}", "Deployment: {is_a: Concept}")) == []
+
+
+def test_verify_accepts_an_attribute_that_repeats_a_slots_iri(tmp_path):
+    text = (
+        "classes: {A: {is_a: Concept, slots: [level]}, B: {is_a: Concept, attributes: {level: {slot_uri: k:level}}}}\n"
+        "slots: {level: {}}\n"
+    )
+    assert _key_problems(tmp_path, text) == []
 
 
 def test_the_copy_is_a_domain_vocabulary_and_a_file_that_imports_it_is_another(tmp_path):
@@ -714,9 +775,12 @@ def test_cli_keep_is_reported_and_check_holds_the_copy_to_it(tmp_path):
 def test_cli_folds_an_attribute_and_warns_of_a_shadow(tmp_path):
     source, out = _folds_schema(tmp_path, _ATTRS), tmp_path / "copy.yaml"
     result = runner.invoke(app, ["adapt", str(source), "-o", str(out), "--fold", "Widget.size=version"])
-    assert result.exit_code == 0, result.output
     assert "folded into LOKF's:      widget.label -> title, widget.size -> version" in result.output
     assert "warning: attribute Gadget.description has the name of LOKF's description" in result.output
+    # LOKF's description and the two attributes are one key, so the copy is refused.
+    assert result.exit_code == 1
+    assert "problem: key description has 2 IRIs" in result.output
+    assert not out.exists()
 
 
 def test_cli_refuses_a_fold_it_cannot_make(tmp_path):

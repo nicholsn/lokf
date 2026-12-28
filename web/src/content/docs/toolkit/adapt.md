@@ -31,7 +31,7 @@ the result needs `lokf[build]`, as `--schema` always does.
 | re-root | Every rootless, non-mixin class that carries the identifier gets `is_a: Concept`; `tree_root` comes off. | One line puts every class of the schema in the concept union; `KnowledgeBundle` is the document root. |
 | one canonical form | Two names that would canonicalise to one (biolink's `KnowledgeGraph` and `knowledge graph`) are both kept: the canonical spelling keeps its name, the other is renamed as a shared name is. | The rewrite would otherwise keep one definition and lose the other. |
 | canonical names | Class names CamelCased, slot names underscored. | `type`, frontmatter keys and the JSON-LD context all use these forms; derived IRIs do not change. |
-| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`. | A copy that fails is not written. |
+| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`, and every frontmatter key has one IRI. | A copy that fails is not written. A bundle has one JSON-LD context, so a key with two IRIs would project under one of them for every class. |
 
 The report names each move's targets, and the copy's top-level `notes`
 record them for anyone who opens the file.
