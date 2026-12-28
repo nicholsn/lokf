@@ -27,6 +27,11 @@ with the 0.x caveat that a minor release may tighten validation.
 - `lokf managed` publishes validated batches of concept creations, updates
   and retirements. The CLI and stdio MCP server share generation checks and
   durable operation receipts. The snapshot server reads the published history.
+- `lokf adapt` records its arguments in the copy's header, with each path
+  given from the copy's folder. `lokf adapt --again <copy>` writes the copy
+  again from that line, and `--again --check` says whether it is stale. A
+  tool that replaces `lokf.yaml` can then refresh a copy it did not write.
+  A copy without the line still passes `--check`.
 
 ### Fixed
 

@@ -590,7 +590,7 @@ def _echo_vocab_manifest(manifest: dict) -> None:
 def adapt(
     vocab: Path = typer.Argument(
         ..., exists=True, dir_okay=False, metavar="schema",
-        help="A published LinkML schema: its root file.",
+        help="A published LinkML schema: its root file. With --again, the copy to write again.",
     ),
     # A string, not a Path: Path drops the trailing slash that marks a new
     # directory.
@@ -635,15 +635,51 @@ def adapt(
         help="Write nothing; exit 1 unless --output already holds exactly this copy "
         "and it verifies beside lokf.yaml. For CI, when either schema moves.",
     ),
+    again: bool = typer.Option(
+        False, "--again",
+        help="Write a copy again with the arguments its own header records: name the "
+        "copy in place of the schema, and give no other option but --check or --dry-run.",
+    ),
 ) -> None:
     """Copy a published LinkML schema into a LOKF domain vocabulary beside lokf.yaml."""
     from lokf import adapt as adapter
     from lokf.schema import schema_path
 
     import os
+    import shlex
     import tempfile
 
     import yaml
+
+    if again:
+        if output is not None or root or lokf or beside or prefix or fold or keep:
+            _err("--again takes its arguments from the copy; give only --check or --dry-run with it.")
+            raise typer.Exit(2)
+        copy = vocab
+        recorded = adapter.recorded_arguments(copy)
+        if not recorded:
+            _err(f"{copy} records no arguments; run `lokf adapt` over its source once, with them.")
+            raise typer.Exit(1)
+        output, vocab, values = str(copy), copy.parent / recorded[0], recorded[1:]
+        takes = {"--root": root, "--fold": fold, "--keep": keep, "--beside": beside}
+        while values:
+            option = values.pop(0)
+            if not values or option not in {*takes, "--prefix", "--lokf"}:
+                _err(f"{copy} records an argument this lokf does not read: {option}")
+                raise typer.Exit(1)
+            value = values.pop(0)
+            if option == "--prefix":
+                prefix = value
+            elif option == "--lokf":
+                lokf = copy.parent / value
+            elif option == "--beside":
+                beside.append(copy.parent / value)
+            else:
+                takes[option].append(value)
+        for path in (vocab, *([lokf] if lokf else []), *beside):
+            if not path.is_file():
+                _err(f"{copy} was written from {path}, which is not there.")
+                raise typer.Exit(1)
 
     folds: dict[str, str] = {}
     for pair in fold:
@@ -676,7 +712,27 @@ def adapt(
     except (FileNotFoundError, ValueError, yaml.YAMLError) as exc:
         _err(str(exc))
         raise typer.Exit(1)
-    text = adapter.dump(schema, adapter.header(report))
+    def from_copy(path: Path) -> str:
+        """A path as the copy's header records it: from the copy's folder."""
+        try:
+            return Path(os.path.relpath(path.resolve(), out.parent.resolve())).as_posix()
+        except ValueError:  # another drive on Windows
+            return path.resolve().as_posix()
+
+    arguments = [from_copy(vocab)]
+    for name in root:
+        arguments += ["--root", name]
+    if prefix:
+        arguments += ["--prefix", prefix]
+    for want, target in folds.items():
+        arguments += ["--fold", f"{want}={target}"]
+    for name in keep:
+        arguments += ["--keep", name]
+    for path in beside:
+        arguments += ["--beside", from_copy(path)]
+    if lokf:
+        arguments += ["--lokf", from_copy(lokf)]
+    text = adapter.dump(schema, adapter.header(report, shlex.join(arguments)))
     typer.echo(f"{report.source} -> {out}")
     for line in report.lines():
         typer.echo(f"  {line}")
@@ -686,7 +742,12 @@ def adapt(
         if not out.exists():
             _err(f"{out} does not exist; run without --check to write it.")
             raise typer.Exit(1)
-        if out.read_text(encoding="utf-8") != text:
+        # A copy written before the header recorded its arguments is held to
+        # the same text without that line.
+        held = out.read_text(encoding="utf-8")
+        if adapter.recorded_arguments(out) is None:
+            text = adapter.dump(schema, adapter.header(report))
+        if held != text:
             _err(f"{out} is stale: it differs from a fresh `lokf adapt` over {vocab.name} and {lokf_path.name}.")
             raise typer.Exit(1)
     if dry_run or check:

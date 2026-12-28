@@ -1099,3 +1099,121 @@ def test_beside_failure_does_not_replace_existing_output(tmp_path):
     assert result.exit_code == 1
     assert 'conflicts' in result.output
     assert out.read_text() == 'existing output'
+
+
+# --- the copy records its arguments, and --again reads them ------------------------
+
+_AGAIN_SOURCE = """\
+id: https://example.org/demo
+name: demo
+prefixes:
+  demo: https://example.org/demo/
+  linkml: https://w3id.org/linkml/
+default_prefix: demo
+default_range: string
+imports:
+  - linkml:types
+classes:
+  Entry:
+    slots:
+      - key
+      - superseded_by
+slots:
+  key:
+    identifier: true
+  superseded_by:
+    description: The key of the entry that replaces this one.
+"""
+
+
+def _again_host(tmp_path, lokf_without=()):
+    """A source schema in one folder and, in another, a lokf.yaml that lacks
+    the slots named, as an older release would."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "bundle").mkdir()
+    source = tmp_path / "src" / "demo.yaml"
+    source.write_text(_AGAIN_SOURCE, encoding="utf-8")
+    lokf = yaml.safe_load(LOKF.read_text(encoding="utf-8"))
+    for name in lokf_without:
+        del lokf["slots"][name]
+        for cls in lokf["classes"].values():
+            if name in (cls.get("slots") or []):
+                cls["slots"].remove(name)
+            (cls.get("slot_usage") or {}).pop(name, None)
+    pinned = tmp_path / "bundle" / "lokf.yaml"
+    pinned.write_text(yaml.safe_dump(lokf, sort_keys=False), encoding="utf-8")
+    return source, pinned, tmp_path / "bundle" / "demo.yaml"
+
+
+def test_cli_records_its_arguments_from_the_copys_folder(tmp_path):
+    source, pinned, out = _again_host(tmp_path)
+    args = ["--root", "Entry", "--prefix", "d", "--lokf", str(pinned)]
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), *args]).exit_code == 0
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[2] == "# Again: lokf adapt ../src/demo.yaml --root Entry --prefix d --lokf lokf.yaml"
+    assert A.recorded_arguments(out) == [
+        "../src/demo.yaml", "--root", "Entry", "--prefix", "d", "--lokf", "lokf.yaml",
+    ]
+
+
+def test_cli_again_writes_the_same_copy_from_any_folder(tmp_path, monkeypatch):
+    source, pinned, out = _again_host(tmp_path)
+    args = ["--root", "Entry", "--prefix", "d", "--lokf", str(pinned)]
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), *args]).exit_code == 0
+    first = out.read_text(encoding="utf-8")
+    monkeypatch.chdir(tmp_path / "src")
+    assert runner.invoke(app, ["adapt", "--again", str(out), "--check"]).exit_code == 0
+    out.write_text(first + "# edited\n", encoding="utf-8")
+    assert runner.invoke(app, ["adapt", "--again", str(out), "--check"]).exit_code == 1
+    assert runner.invoke(app, ["adapt", "--again", str(out)]).exit_code == 0
+    assert out.read_text(encoding="utf-8") == first
+
+
+def test_cli_again_renames_a_slot_a_newer_lokf_takes(tmp_path):
+    """The copy was written beside a lokf.yaml with no superseded_by. A newer
+    lokf.yaml has one, and writing the copy again renames the schema's."""
+    source, pinned, out = _again_host(tmp_path, lokf_without=("superseded_by",))
+    args = ["--root", "Entry", "--lokf", str(pinned)]
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), *args]).exit_code == 0
+    assert "superseded_by" in yaml.safe_load(out.read_text(encoding="utf-8"))["slots"]
+    pinned.write_text(LOKF.read_text(encoding="utf-8"), encoding="utf-8")
+    result = runner.invoke(app, ["adapt", "--again", str(out), "--check"])
+    assert result.exit_code == 1
+    assert "is stale" in result.output
+    result = runner.invoke(app, ["adapt", "--again", str(out)])
+    assert result.exit_code == 0, result.output
+    assert "superseded_by -> demo_superseded_by" in result.output
+    assert "demo_superseded_by" in yaml.safe_load(out.read_text(encoding="utf-8"))["slots"]
+    assert runner.invoke(app, ["adapt", "--again", str(out), "--check"]).exit_code == 0
+
+
+def test_cli_again_takes_no_other_argument(tmp_path):
+    source, pinned, out = _again_host(tmp_path)
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), "--lokf", str(pinned)]).exit_code == 0
+    result = runner.invoke(app, ["adapt", "--again", str(out), "--prefix", "x"])
+    assert result.exit_code == 2
+    assert "--again takes its arguments from the copy" in result.output
+
+
+def test_cli_again_names_a_source_that_is_gone(tmp_path):
+    source, pinned, out = _again_host(tmp_path)
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), "--lokf", str(pinned)]).exit_code == 0
+    source.unlink()
+    result = runner.invoke(app, ["adapt", "--again", str(out)])
+    assert result.exit_code == 1
+    assert "which is not there" in result.output
+
+
+def test_cli_holds_a_copy_from_before_the_arguments_were_recorded(tmp_path):
+    """Such a copy still passes --check with its arguments given, and --again
+    says that it records none."""
+    source, pinned, out = _again_host(tmp_path)
+    args = ["--root", "Entry", "--lokf", str(pinned)]
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), *args]).exit_code == 0
+    lines = out.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert lines[2].startswith("# Again: ")
+    out.write_text("".join(lines[:2] + lines[3:]), encoding="utf-8")
+    assert runner.invoke(app, ["adapt", str(source), "-o", str(out), "--check", *args]).exit_code == 0
+    result = runner.invoke(app, ["adapt", "--again", str(out)])
+    assert result.exit_code == 1
+    assert "records no arguments" in result.output

@@ -49,6 +49,7 @@ record them for anyone who opens the file.
 | `--keep S` | Leave slot `S`, or attribute `Class.attr`, out of the fold by IRI; repeatable. It is renamed or kept as it would be without the mapping, and the copy's notes record it. |
 | `--dry-run` | Print the report and verify the copy; write nothing. |
 | `--check` | Write nothing; exit 1 unless `--output` already holds exactly this copy and it verifies. |
+| `--again` | Write a copy again with the arguments its header records. Name the copy in place of the schema, and give no other option but `--check` or `--dry-run`. |
 
 ## Combining schemas
 
@@ -80,6 +81,25 @@ The copy depends on two moving inputs, the schema's release and
 ```bash
 lokf adapt upstream/biolink_model.yaml -o schema/biolink_lokf.yaml --lokf schema/lokf.yaml --check
 ```
+
+The copy's header records the arguments that wrote it, with each path given
+from the copy's own folder:
+
+```yaml
+# Again: lokf adapt ../upstream/biolink_model.yaml --lokf lokf.yaml
+```
+
+So a tool that knows only the copy can check it, and write it again when
+`lokf.yaml` moves:
+
+```bash
+lokf adapt --again schema/biolink_lokf.yaml --check
+lokf adapt --again schema/biolink_lokf.yaml
+```
+
+A copy written before lokf recorded the arguments has no such line. It
+still passes `--check` with its arguments given, and gains the line the
+next time it is written.
 
 The lokf repository's `just biolink` is the worked case: it fetches
 biolink-model at a pinned tag, checks its sha256, adapts it, and validates
