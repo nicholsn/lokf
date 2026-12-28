@@ -991,13 +991,74 @@ def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str
 
 # --- verify -------------------------------------------------------------------
 
+def _iri(view, element) -> str:
+    """The element's IRI as LinkML's generators write it. SchemaView puts a
+    colon after a ``default_prefix`` that is an IRI; the generators do not."""
+    return view.get_uri(element, expand=True).replace("/:", "/").replace("#:", "#")
+
+
+def _key_problems(view) -> list[str]:
+    """The frontmatter keys that the loaded copy gives two meanings.
+
+    A bundle has one JSON-LD context, so a key has one IRI for every concept,
+    whatever its class. LinkML lets each class give an attribute an IRI of its
+    own, and lets a class make a slot its identifier in ``slot_usage``. The
+    context then keeps one of the meanings, and the bundle projects the
+    others wrongly with no error."""
+    own = view.schema
+    iris: dict[str, dict[str, list[str]]] = {}
+    identifies: dict[str, str] = {}  # key -> what makes it an identifier
+    plain: dict[str, str] = {}  # key -> where the copy has it as a plain slot
+    declared: set[str] = set()  # the keys the copy itself declares
+
+    def add(key: str, element, where: str) -> None:
+        iris.setdefault(key, {}).setdefault(_iri(view, element), []).append(where)
+
+    # A slot that a class makes its identifier in slot_usage, and the class.
+    by_usage = {
+        name: cname for cname, cls in own.classes.items()
+        for name, usage in cls.slot_usage.items() if usage.identifier
+    }
+    places = [(name, slot, name in own.slots) for name, slot in view.all_slots(attributes=False).items()]
+    for cname, cls in view.all_classes().items():
+        add(camelcase(cname), cls, f"class {cname}")
+        places += [(f"{cname}.{a}", view.induced_slot(a, cname), cname in own.classes) for a in cls.attributes]
+    for where, slot, ours in places:
+        key = slot.alias or underscore(slot.name)
+        add(key, slot, where)
+        if ours:
+            declared.add(key)
+        if slot.identifier:
+            identifies.setdefault(key, where if "." in where else f"slot {where}")
+        elif slot.name in by_usage:
+            holder = next((c for c in view.all_classes() if slot.name in view.class_slots(c)
+                           and not view.induced_slot(slot.name, c).identifier), None)
+            if holder:
+                identifies.setdefault(key, f"class {by_usage[slot.name]}, by slot_usage")
+                plain.setdefault(key, f"class {holder}")
+        elif ours:
+            plain.setdefault(key, where if "." in where else f"slot {where}")
+    problems = []
+    for key in sorted(declared):
+        if len(iris[key]) > 1:
+            said = " and ".join(f"{iri} ({', '.join(where)})" for iri, where in iris[key].items())
+            problems.append(f"key {key} has {len(iris[key])} IRIs, and a bundle gives a key one: {said}")
+        elif key in identifies and key in plain:
+            problems.append(
+                f"key {key} is an identifier ({identifies[key]}) and a plain slot ({plain[key]}), "
+                "and a bundle reads a key one way"
+            )
+    return problems
+
+
 def verify(
     adapted: pathlib.Path, lokf: pathlib.Path,
     *, beside: list[str | pathlib.Path] | tuple[str | pathlib.Path, ...] = (),
 ) -> list[str]:
     """Load the copy beside *lokf* with SchemaView and report what does not
     hold: a reference no schema defines, a name still shared, a class that
-    lists LOKF's ``id`` but does not descend from ``Concept``. *beside*
+    lists LOKF's ``id`` but does not descend from ``Concept``, a frontmatter
+    key with two meanings (:func:`_key_problems`). *beside*
     adds other domain vocabularies to the load and checks their element and
     attribute names and prefix bindings for collisions."""
     from linkml_runtime.utils.schemaview import SchemaView
@@ -1057,7 +1118,9 @@ def verify(
             for ref in (*ranges_of(slot), slot.domain, slot.is_a):
                 if ref and view.get_element(ref) is None:
                     problems.append(f"slot {sname}: {ref} is not defined")
-    return problems
+        # The keys are read only from a copy that holds otherwise: a reference
+        # nothing defines would stop SchemaView here.
+        return problems or _key_problems(view)
 
 
 # --- the whole thing -----------------------------------------------------------
