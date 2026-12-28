@@ -126,6 +126,7 @@ class Report:
     kept: list[str] = field(default_factory=list)
     roots: list[str] = field(default_factory=list)
     top_classes: list[str] = field(default_factory=list)  # with no root, the ones --root could name
+    roots_named: bool = False  # --root was passed, so a hint to pass it is no help
     tree_roots: list[str] = field(default_factory=list)
     collided: dict[str, str] = field(default_factory=dict)
     canonical: dict[str, str] = field(default_factory=dict)
@@ -144,7 +145,7 @@ class Report:
             f"renamed, IRIs kept:      {pairs(self.renamed)}",
             f"folded into LOKF's:      {pairs(self.folded_into)}",
             f"kept from folding:       {', '.join(self.kept) or 'none'}",
-            f"re-rooted on Concept:    {', '.join(self.roots) or 'none (pass --root)'}",
+            f"re-rooted on Concept:    {', '.join(self.roots) or ('none' if self.roots_named else 'none (pass --root)')}",
             f"tree_root removed:       {', '.join(self.tree_roots) or 'none'}",
             f"one canonical form:      {pairs(self.collided)}",
             f"canonical names:         {len(self.canonical)}",
@@ -1320,6 +1321,7 @@ def adapt(
         report.problems.append(str(exc))
     report.folded_into = fold_twins(schema, fold, report.renamed, lokf_dict)
     if roots:
+        report.roots_named = True
         # A root may be named as the source schema spells it, before any rename.
         classes = schema.get("classes") or {}
         renamed = {camelcase(old): new for old, new in report.renamed.items() if new in classes}

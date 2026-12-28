@@ -228,6 +228,7 @@ def test_a_root_with_a_parent_is_refused_and_its_ancestor_named(tmp_path):
     schema, report = A.adapt(source, roots=["Novel"])
     # Dataset is LOKF's name too, and is reported as the source has it.
     assert report.problems == ["--root Novel: Novel is a kind of Dataset, and would lose what it inherits; pass --root Dataset"]
+    assert "re-rooted on Concept:    none" in report.lines()  # with no hint to pass --root: it was passed
     assert schema["classes"]["Novel"]["is_a"] == "Book"
     schema, report = A.adapt(source, roots=["Dataset", "Novel"])  # under a root already
     assert report.problems == []
