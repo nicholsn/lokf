@@ -1002,7 +1002,8 @@ def _key_problems(view) -> list[str]:
 
     A bundle has one JSON-LD context, so a key has one IRI for every concept,
     whatever its class. LinkML lets each class give an attribute an IRI of its
-    own, and lets a class make a slot its identifier in ``slot_usage``. The
+    own, and lets a class give a slot another IRI, or make it its identifier,
+    in ``slot_usage``. The
     context then keeps one of the meanings, and the bundle projects the
     others wrongly with no error."""
     own = view.schema
@@ -1023,6 +1024,11 @@ def _key_problems(view) -> list[str]:
     for cname, cls in view.all_classes().items():
         add(camelcase(cname), cls, f"class {cname}")
         places += [(f"{cname}.{a}", view.induced_slot(a, cname), cname in own.classes) for a in cls.attributes]
+        # A slot_usage can give a slot another IRI, or another key, on its class.
+        places += [
+            (f"{cname}.{s}", view.induced_slot(s, cname), cname in own.classes)
+            for s, usage in cls.slot_usage.items() if (usage.slot_uri or usage.alias) and s not in cls.attributes
+        ]
     for where, slot, ours in places:
         key = slot.alias or underscore(slot.name)
         add(key, slot, where)

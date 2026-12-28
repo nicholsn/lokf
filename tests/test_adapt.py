@@ -572,8 +572,14 @@ def _key_problems(tmp_path, text) -> list[str]:
          ["http://schema.org/OrganizationRole (class Role)", "https://ex.org/k/Role (Ticket.Role)"]),
         ("classes: {Thing: {is_a: Concept, slots: [thing_status]}}\nslots: {thing_status: {alias: status}}\n",
          "status", ["https://ex.org/k/thing_status (thing_status)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score]}, Other: {is_a: Thing, slot_usage: {score: {slot_uri: k:otherScore}}}}\n"
+         "slots: {score: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/otherScore (Other.score)"]),
+        ("classes: {Thing: {is_a: Concept, slots: [score, mark]}, Other: {is_a: Thing, slot_usage: {mark: {alias: score}}}}\n"
+         "slots: {score: {}, mark: {}}\n", "score",
+         ["https://ex.org/k/score (score)", "https://ex.org/k/mark (Other.mark)"]),
     ],
-    ids=["a slot and an attribute", "lokf's slot", "lokf's class", "an alias"],
+    ids=["a slot and an attribute", "lokf's slot", "lokf's class", "an alias", "an IRI in slot_usage", "an alias in slot_usage"],
 )
 def test_verify_refuses_a_key_with_two_iris(tmp_path, text, key, iris):
     """A bundle's one JSON-LD context gives a key one IRI for every concept."""
