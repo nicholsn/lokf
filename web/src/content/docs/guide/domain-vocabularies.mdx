@@ -262,10 +262,11 @@ lokf adapt slsa.yaml --root Package --root SourceRepository --fold name=title --
 A concept then writes its display name once, as `title`, which projects as
 `schema:name`. Without the fold, the copy would carry `slsa_name` beside it.
 
-`lokf adapt` warns about an attribute on a re-rooted class that has a
-`Concept` slot's name but not its IRI. The attribute shadows LOKF's slot on
-that class, and a record of the class writes the attribute. Fold it, or
-rename it in the source schema.
+`lokf adapt` renames a class attribute, or a slot's `alias`, that has the
+name of one of LOKF's slots but not its IRI, as it renames a slot: `status`
+becomes `slsa_status` and keeps its IRI. A bundle has one JSON-LD context, so
+the key would otherwise mean the attribute on every concept. Fold the
+attribute to write LOKF's key in its place.
 
 ## Extend an adapted schema
 

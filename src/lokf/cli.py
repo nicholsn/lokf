@@ -601,7 +601,7 @@ def adapt(
     ),
     root: list[str] = typer.Option(
         [], "--root",
-        help="A class to re-root on Concept, as the schema names it; repeatable. "
+        help="A class to re-root on Concept, as the schema names it, with no parent of its own; repeatable. "
         "Default: every rootless, non-mixin class that carries the schema's identifier.",
     ),
     lokf: Optional[Path] = typer.Option(
@@ -724,7 +724,14 @@ def adapt(
     if problems:
         raise typer.Exit(1)
     typer.echo(f"  verified beside {lokf_path.name}{' (dry run, nothing written)' if dry_run else ''}")
-    typer.echo("It is a LOKF domain vocabulary: pass it as --schema, or import it from one of your own beside lokf.yaml:")
+    if report.roots:
+        typer.echo("It is a LOKF domain vocabulary: pass it as --schema, or import it from one of your own beside lokf.yaml:")
+    else:
+        typer.echo("No class of the copy is a kind of Concept, so no concept can have one as its type.")
+        if report.top_classes:
+            shown = ", ".join(report.top_classes[:10]) + (", ..." if len(report.top_classes) > 10 else "")
+            typer.echo(f"Pass --root for each class that should be, out of: {shown}")
+        typer.echo("To use its slots and classes from a domain vocabulary of your own, import it beside lokf.yaml:")
     typer.echo(f"  imports: [linkml:types, lokf, {out.stem}]")
 
 

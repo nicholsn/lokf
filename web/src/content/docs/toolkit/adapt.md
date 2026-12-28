@@ -24,14 +24,14 @@ the result needs `lokf[build]`, as `--schema` always does.
 | Move | What | Why |
 |---|---|---|
 | fold imports | The schema's own imports are merged into the one file; the copy imports `linkml:types` and `lokf`. | Imports resolve beside the file that names them; the copy must stand alone. |
-| drop for LOKF's | The schema's identifier slot and its `rdf:type` slot are deleted; what listed them now lists LOKF's `id` and `type`. | A class carries one identifier and one type designator, and LOKF's are those. |
+| drop for LOKF's | The schema's identifier slot and its `rdf:type` slot are deleted; what listed them now lists LOKF's `id` and `type`. A slot that every class makes its identifier in `slot_usage` is one too. Where only some classes do, those classes list `id` in its place and the others keep the slot. | A class carries one identifier and one type designator, and LOKF's are those. |
 | detach, demote | A slot that inherited from a dropped one loses its `is_a`; every other `designates_type` is stripped. | Biolink's `category: is_a: type` would otherwise inherit LOKF's designator; `type` is the one. |
-| rename, IRIs kept | Every name `lokf.yaml` also defines, in any section, is renamed (`name` → `biolink_name`, `agent` → `BiolinkAgent`) with its `slot_uri`/`class_uri` pinned and the old name in `aliases`. | The name is local to the file; the IRI carries the meaning. A type and a slot called `unit` is an overlap LinkML warns about. |
+| rename, IRIs kept | Every name `lokf.yaml` also defines, in any section, is renamed (`name` → `biolink_name`, `agent` → `BiolinkAgent`) with its `slot_uri`/`class_uri` pinned and the old name in `aliases`. A class attribute and a slot's `alias` are renamed as a slot is. An attribute that has the IRI of LOKF's slot of that name keeps it. | The name is local to the file; the IRI carries the meaning. A bundle has one JSON-LD context, so an attribute called `status` would change what `status` means on every concept. A type and a slot called `unit` is an overlap LinkML warns about. |
 | fold into LOKF's | A slot or class attribute that means what a `Concept` slot means is deleted, not renamed. Every class that used it uses LOKF's slot instead, with the deleted slot's constraints copied into a `slot_usage`. It matches by `slot_uri` or an `exact_mappings` entry (`schema:name` is `title`, over `http` or `https`), or by `--fold`; `--keep` holds it back. The fold is refused when two `Concept` slots share the IRI, until `--fold` picks one, and when the shape differs: multivalued against single, or a class or a number against a string. | One fact, one key, one IRI: a concept writes `title`, not `title` and `slsa_name`. |
 | re-root | Every rootless, non-mixin class that carries the identifier gets `is_a: Concept`; `tree_root` comes off. | One line puts every class of the schema in the concept union; `KnowledgeBundle` is the document root. |
 | one canonical form | Two names that would canonicalise to one (biolink's `KnowledgeGraph` and `knowledge graph`) are both kept: the canonical spelling keeps its name, the other is renamed as a shared name is. | The rewrite would otherwise keep one definition and lose the other. |
 | canonical names | Class names CamelCased, slot names underscored. | `type`, frontmatter keys and the JSON-LD context all use these forms; derived IRIs do not change. |
-| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`. | A copy that fails is not written. |
+| verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`, and every frontmatter key has one IRI. | A copy that fails is not written. A bundle has one JSON-LD context, so a key with two IRIs would project under one of them for every class. |
 
 The report names each move's targets, and the copy's top-level `notes`
 record them for anyone who opens the file.
@@ -41,7 +41,7 @@ record them for anyone who opens the file.
 | Option | Meaning |
 |---|---|
 | `-o, --output PATH` | Where to write the copy: a file, or a directory that gets `<stem>_lokf.yaml`, with a trailing slash for a new one (default: beside the input). |
-| `--root CLASS` | A class to re-root on `Concept`, as the schema names it; repeatable, replaces detection. A schema with no identifier slot (gist's shape) has no root to detect; name each top class. |
+| `--root CLASS` | A class to re-root on `Concept`, as the schema names it; repeatable, replaces detection. A class with a parent is refused, since it would lose what it inherits: name its topmost ancestor. A schema with no identifier slot (gist's shape) has no root to detect; name each top class. |
 | `--lokf PATH` | The `lokf.yaml` to share no name with (default: a local checkout, else the copy packaged with lokf). |
 | `--beside PATH` | Another domain vocabulary the copy will share a host with; repeatable. Avoids its element and attribute names, including imported definitions, and verifies the combined imports. |
 | `--prefix P` | Prefix for renamed elements (default: the schema's `default_prefix`). |
