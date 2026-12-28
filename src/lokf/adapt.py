@@ -125,6 +125,7 @@ class Report:
     folded_into: dict[str, str] = field(default_factory=dict)
     kept: list[str] = field(default_factory=list)
     roots: list[str] = field(default_factory=list)
+    top_classes: list[str] = field(default_factory=list)  # with no root, the ones --root could name
     tree_roots: list[str] = field(default_factory=list)
     collided: dict[str, str] = field(default_factory=dict)
     canonical: dict[str, str] = field(default_factory=dict)
@@ -388,12 +389,20 @@ def rewrite_refs(schema: dict, r: Renames) -> None:
 def drop_twins(schema: dict) -> tuple[dict[str, str], list[str]]:
     """Delete the schema's identifier and ``rdf:type`` slots. A class can
     carry one of each, and LOKF's ``id`` and ``type`` are those, so what
-    listed the schema's now lists LOKF's. A slot that inherited from one
+    listed the schema's now lists LOKF's. A slot is an identifier too when
+    every class that lists it says so in ``slot_usage``. A slot that inherited from one
     is detached instead, or it would inherit LOKF's designator (biolink's
     ``category: is_a: type``). Returns (dropped -> LOKF's name, detached)."""
     slots = schema.get("slots") or {}
+    says: dict[str, list[bool]] = {}  # slot -> whether each class that lists it makes it its identifier
+    for cls in (schema.get("classes") or {}).values():
+        for name in (cls or {}).get("slots") or []:
+            usage = (cls.get("slot_usage") or {}).get(name)
+            says.setdefault(name, []).append(isinstance(usage, dict) and bool(usage.get("identifier")))
     dropped = {}
     for name, slot in slots.items():
+        if name in says and all(says[name]):
+            dropped[name] = "id"
         if not isinstance(slot, dict):
             continue
         if slot.get("identifier"):
@@ -1006,7 +1015,7 @@ def find_roots(schema: dict) -> list[str]:
     classes = schema.get("classes") or {}
 
     def listed(cls: dict) -> set[str]:
-        own = set(cls.get("slots") or []) | set((cls.get("attributes") or {}).keys())
+        own = set(cls.get("slots") or [])  # drop_twins lists LOKF's id here, never as an attribute
         for mixin in cls.get("mixins") or []:  # a root may take its identifier from a mixin
             if isinstance(classes.get(mixin), dict):
                 own |= listed(classes[mixin])
@@ -1019,6 +1028,20 @@ def find_roots(schema: dict) -> list[str]:
         if "id" in listed(cls):
             roots.append(name)
     return roots
+
+
+def top_classes(schema: dict) -> list[str]:
+    """The classes that could be roots: no parent, and not a mixin."""
+    return [n for n, c in (schema.get("classes") or {}).items()
+            if not (c or {}).get("is_a") and not (c or {}).get("mixin") and (c or {}).get("class_uri") != "linkml:Any"]
+
+
+def _parents(schema: dict, name: str) -> list[str]:
+    """What *name* is a kind of, nearest first, by ``is_a``."""
+    classes, out = schema.get("classes") or {}, []
+    while (name := (classes.get(name) or {}).get("is_a")) and name not in out:
+        out.append(name)
+    return out
 
 
 def reroot(schema: dict, roots: list[str]) -> list[str]:
@@ -1305,6 +1328,16 @@ def adapt(
         missing = wanted - {camelcase(n) for n in chosen}
         if missing:
             report.problems.append(f"--root names no class: {', '.join(sorted(missing))}")
+        source = {new: old for old, new in report.renamed.items()}
+        for n in list(chosen):
+            parents = _parents(schema, n)
+            if not parents:
+                continue
+            chosen.remove(n)
+            # Under another root it reaches Concept already.
+            if not set(parents) & set(chosen):
+                n, top = source.get(n, n), source.get(parents[-1], parents[-1])
+                report.problems.append(f"--root {n}: {n} is a kind of {top}, and would lose what it inherits; pass --root {top}")
     else:
         chosen = find_roots(schema)
     had_tree_root = reroot(schema, chosen)
@@ -1329,6 +1362,7 @@ def adapt(
         return report.renamed.get(canonical, canonical)
 
     report.roots = [final(n) for n in chosen]
+    report.top_classes = [final(n) for n in top_classes(schema)]
     report.tree_roots = [final(n) for n in had_tree_root]
 
     schema["name"] = name or f"{vocab.stem}_lokf"

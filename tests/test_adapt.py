@@ -218,8 +218,46 @@ def test_adapt_honours_root_and_reports_an_unknown_one():
     assert report.problems == ["--root names no class: Nonesuch"]
 
 
-def test_adapt_takes_a_renamed_root_by_its_own_name():
-    schema, report = A.adapt(SCHEMA, roots=["dataset"])
+def test_a_root_with_a_parent_is_refused_and_its_ancestor_named(tmp_path):
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/l\nname: l\ndefault_prefix: l\nimports: [linkml:types]\n"
+        "prefixes: {l: https://ex.org/l/, linkml: https://w3id.org/linkml/}\n"
+        "classes: {Dataset: {slots: [isbn]}, Book: {is_a: Dataset}, Novel: {is_a: Book, slots: [pages]}}\n"
+        "slots: {isbn: {}, pages: {}}\n"
+    ))
+    schema, report = A.adapt(source, roots=["Novel"])
+    # Dataset is LOKF's name too, and is reported as the source has it.
+    assert report.problems == ["--root Novel: Novel is a kind of Dataset, and would lose what it inherits; pass --root Dataset"]
+    assert schema["classes"]["Novel"]["is_a"] == "Book"
+    schema, report = A.adapt(source, roots=["Dataset", "Novel"])  # under a root already
+    assert report.problems == []
+    assert report.roots == ["LDataset"]
+    assert schema["classes"]["Novel"]["is_a"] == "Book"
+
+
+def test_a_slot_that_every_class_makes_its_identifier_is_dropped_as_one(tmp_path):
+    text = (
+        "id: https://ex.org/r\nname: r\ndefault_prefix: r\nimports: [linkml:types]\n"
+        "prefixes: {r: https://ex.org/r/, linkml: https://w3id.org/linkml/}\n"
+        "classes:\n  setting: {slots: [handle, value], slot_usage: {handle: {identifier: true, required: true}}}\n"
+        "  other: {slots: [value]}\n"
+        "slots: {handle: {}, value: {}}\n"
+    )
+    schema, report = A.adapt(_folds_schema(tmp_path, text))
+    assert report.dropped == {"handle": "id"}
+    assert report.roots == ["Setting"]
+    assert schema["classes"]["Setting"]["slots"] == ["id", "value"]
+    assert schema["classes"]["Setting"]["slot_usage"] == {"id": {"required": True}}
+    # A plain slot of another class is not one.
+    _, report = A.adapt(_folds_schema(tmp_path, text.replace("other: {slots: [value]}", "other: {slots: [handle]}")))
+    assert report.dropped == {}
+
+
+def test_adapt_takes_a_renamed_root_by_its_own_name(tmp_path):
+    source = _folds_schema(tmp_path, SCHEMA.read_text(encoding="utf-8").replace("  dataset:\n    is_a: named thing\n", "  dataset:\n"))
+    (tmp_path / "schema-with-root-attributes.yaml").write_text(
+        (FIXTURES / "schema-with-root-attributes.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    schema, report = A.adapt(source, roots=["dataset"])
     assert report.problems == []
     assert report.roots == ["VocabDataset"]
     assert schema["classes"]["VocabDataset"]["is_a"] == "Concept"
@@ -932,6 +970,21 @@ _BROKEN = (
     "classes:\n  thing: {slots: [uid, part]}\n"
     "slots:\n  uid: {identifier: true}\n  part: {range: nonesuch}\n"
 )
+
+
+def test_cli_says_when_no_class_of_the_copy_is_a_concept(tmp_path):
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/n\nname: n\ndefault_prefix: n\nimports: [linkml:types]\n"
+        "prefixes: {n: https://ex.org/n/, linkml: https://w3id.org/linkml/}\n"
+        "classes: {requirement: {slots: [wording]}, clause: {is_a: requirement}, tagged: {mixin: true}}\nslots: {wording: {}}\n"
+    ))
+    result = runner.invoke(app, ["adapt", str(source)])
+    assert result.exit_code == 0  # its slots and classes can still be imported
+    assert "No class of the copy is a kind of Concept" in result.output
+    assert "Pass --root for each class that should be, out of: Requirement\n" in result.output
+    assert "It is a LOKF domain vocabulary" not in result.output
+    result = runner.invoke(app, ["adapt", str(source), "--root", "requirement"])
+    assert "It is a LOKF domain vocabulary" in result.output
 
 
 def test_cli_leaves_an_existing_copy_when_the_new_one_fails_to_verify(tmp_path):
