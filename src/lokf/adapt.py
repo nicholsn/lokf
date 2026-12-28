@@ -573,6 +573,17 @@ def _takes_lokfs_key(key: str, name: str, slot: dict, schema: dict, lokf: dict) 
     return not theirs or _expand(ours, prefixes) != _expand(theirs, lokf.get("prefixes") or {})
 
 
+def _heirs(classes: dict, cname: str, attr: str) -> set[str]:
+    """The class *cname* and every class that inherits its attribute *attr*."""
+    heirs, grew = {cname}, True
+    while grew:
+        more = {n for n, c in classes.items() if n not in heirs and isinstance(c, dict)
+                and heirs & {c.get("is_a"), *(c.get("mixins") or [])} and attr not in (c.get("attributes") or {})}
+        heirs |= more
+        grew = bool(more)
+    return heirs
+
+
 def rename_attributes(schema: dict, places: list[tuple[str, str]], prefix: str) -> dict[str, str]:
     """Rename each class attribute in *places* as :func:`rename_shared` renames
     a slot. A slot of the same name keeps its own, so only the class and those
@@ -592,13 +603,7 @@ def rename_attributes(schema: dict, places: list[tuple[str, str]], prefix: str) 
             attr["name"] = new
         if old not in (attr.get("aliases") or []):
             attr["aliases"] = [*(attr.get("aliases") or []), old]
-        users, grew = {cname}, True
-        while grew:
-            more = {n for n, c in classes.items() if n not in users and isinstance(c, dict)
-                    and users & {c.get("is_a"), *(c.get("mixins") or [])} and old not in (c.get("attributes") or {})}
-            users |= more
-            grew = bool(more)
-        for user in users:
+        for user in _heirs(classes, cname, old):
             # A class lists slots under `slots`, never an attribute.
             part = {"classes": {user: {k: v for k, v in classes[user].items() if k != "slots"}}}
             rewrite_refs(part, Renames(slots={old: new}))
@@ -637,7 +642,17 @@ def free_the_twins(schema: dict, prefix: str) -> dict[str, str]:
     slots = {n: s or {} for n, s in (schema.get("slots") or {}).items()}
     taken = {t for n, s in slots.items() if (t := twin(n, s)) and n != t}
     taken |= {"id" for _, _, a in _attributes(schema) if a.get("identifier")}
-    renamed = rename_shared(schema, {"slots": [n for n in sorted(taken) if plain(n)]}, prefix)
+    renamed: dict[str, str] = {}
+    for name in sorted(n for n in taken if plain(n)):
+        # A class whose identifier is an attribute of this name means that one
+        # by it, and so do its heirs: the rename of the plain slot passes them by.
+        classes = schema.get("classes") or {}
+        theirs = {
+            heir: deepcopy(classes[heir]) for c, n, a in _attributes(schema) if n == name and a.get("identifier")
+            for heir in _heirs(classes, c, n)
+        }
+        renamed.update(rename_shared(schema, {"slots": [name]}, prefix))
+        schema["classes"].update(theirs)
     # A plain slot left here is renamed as shared, and takes the attributes of its name along.
     renamed.update(rename_attributes(schema, [
         (c, n) for c, n, a in _attributes(schema)

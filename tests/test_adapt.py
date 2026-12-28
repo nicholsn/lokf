@@ -561,6 +561,23 @@ def test_a_plain_id_is_renamed_and_the_class_still_lists_lokfs(tmp_path, text):
     assert list(report.folded_into.values()) == ["version"]
 
 
+def test_an_identifier_attribute_stays_one_beside_a_plain_slot_of_its_name(tmp_path):
+    source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  part: {attributes: {id: {identifier: true}}}\n"
+        "  bolt: {is_a: part, slot_usage: {id: {required: true}}}\n  note: {slots: [id]}\n"
+        "slots: {id: {}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.renamed == {"id": "d_id"}
+    assert report.roots == ["Part"]
+    classes = schema["classes"]
+    assert classes["Part"]["slots"] == ["id"]  # LOKF's
+    assert classes["Bolt"]["slot_usage"] == {"id": {"required": True}}
+    assert classes["Note"]["slots"] == ["d_id"]
+    assert "Concept" in _view_beside_lokf(tmp_path, source).class_ancestors("Bolt")
+
+
 def test_keep_holds_a_slot_back_from_the_iri_route(tmp_path):
     schema, report = A.adapt(_folds_schema(tmp_path), keep=["label"])
     assert report.problems == []
