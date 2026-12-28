@@ -249,9 +249,36 @@ def test_a_slot_that_every_class_makes_its_identifier_is_dropped_as_one(tmp_path
     assert report.roots == ["Setting"]
     assert schema["classes"]["Setting"]["slots"] == ["id", "value"]
     assert schema["classes"]["Setting"]["slot_usage"] == {"id": {"required": True}}
-    # A plain slot of another class is not one.
-    _, report = A.adapt(_folds_schema(tmp_path, text.replace("other: {slots: [value]}", "other: {slots: [handle]}")))
-    assert report.dropped == {}
+
+
+def test_a_slot_that_one_class_makes_its_identifier_is_dropped_on_that_class(tmp_path):
+    """The other classes keep it as the plain slot it is for them."""
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/r\nname: r\ndefault_prefix: r\nimports: [linkml:types]\n"
+        "prefixes: {r: https://ex.org/r/, linkml: https://w3id.org/linkml/}\n"
+        "classes:\n  setting: {slots: [handle, value], slot_usage: {handle: {identifier: true, required: true}}}\n"
+        "  toggle: {is_a: setting, slot_usage: {handle: {pattern: on|off}}}\n"
+        "  link: {slots: [handle]}\n"
+        "slots: {handle: {}, value: {}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.dropped == {"setting.handle": "id"}
+    assert report.roots == ["Setting"]
+    classes = schema["classes"]
+    assert classes["Setting"]["slots"] == ["id", "value"]
+    assert classes["Setting"]["slot_usage"] == {"id": {"required": True}}
+    assert classes["Toggle"]["slot_usage"] == {"id": {}}  # a pattern would reshape LOKF's id
+    assert classes["Link"]["slots"] == ["handle"]
+    assert "handle" in schema["slots"]
+    view = _view_beside_lokf(tmp_path, source)
+    assert view.get_identifier_slot("Toggle").name == "id"
+    assert view.get_identifier_slot("Link") is None
+    # A class that has an identifier keeps the second one, for LinkML to refuse.
+    text = source.read_text(encoding="utf-8").replace("slots: [handle, value]", "slots: [code, handle]")
+    schema, report = A.adapt(_folds_schema(tmp_path, text.replace("handle: {}, value: {}", "handle: {}, code: {identifier: true}")))
+    assert report.dropped == {"code": "id"}
+    assert schema["classes"]["Setting"]["slot_usage"]["handle"]["identifier"] is True
 
 
 def test_adapt_takes_a_renamed_root_by_its_own_name(tmp_path):

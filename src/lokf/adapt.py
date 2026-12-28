@@ -391,9 +391,12 @@ def drop_twins(schema: dict) -> tuple[dict[str, str], list[str]]:
     """Delete the schema's identifier and ``rdf:type`` slots. A class can
     carry one of each, and LOKF's ``id`` and ``type`` are those, so what
     listed the schema's now lists LOKF's. A slot is an identifier too when
-    every class that lists it says so in ``slot_usage``. A slot that inherited from one
-    is detached instead, or it would inherit LOKF's designator (biolink's
-    ``category: is_a: type``). Returns (dropped -> LOKF's name, detached)."""
+    every class that lists it says so in ``slot_usage``. Where only some of
+    them say so, those classes list LOKF's ``id`` in its place and the others
+    keep the slot, which is reported as ``Class.slot``. A slot that inherited
+    from a dropped one is detached instead, or it would inherit LOKF's
+    designator (biolink's ``category: is_a: type``). Returns (dropped ->
+    LOKF's name, detached)."""
     slots = schema.get("slots") or {}
     says: dict[str, list[bool]] = {}  # slot -> whether each class that lists it makes it its identifier
     for cls in (schema.get("classes") or {}).values():
@@ -436,6 +439,22 @@ def drop_twins(schema: dict) -> tuple[dict[str, str], list[str]]:
                 cls["slots"] = list(cls.get("slots") or []) + ["id"]
                 dropped[name] = "id"
     _point_at_lokf(schema, dropped)
+    classes = schema.get("classes") or {}
+
+    def has_id(cname: str, seen: tuple[str, ...] = ()) -> bool:
+        cls = classes.get(cname) or {}
+        return "id" in (cls.get("slots") or []) or any(
+            has_id(p, (*seen, cname)) for p in (cls.get("is_a"), *(cls.get("mixins") or [])) if p and p not in seen)
+
+    for cname, cls in classes.items():
+        for name in list((cls or {}).get("slots") or []):
+            usage = (cls.get("slot_usage") or {}).get(name)
+            # A class with an identifier already has two, which LinkML does not allow: it is left as it is.
+            if name in slots and isinstance(usage, dict) and usage.get("identifier") and not has_id(cname):
+                # What inherits the slot from this class inherits its identifier.
+                for heir in _heirs(classes, cname, name):
+                    _point_at_lokf({"classes": {heir: classes[heir]}}, {name: "id"})
+                dropped[f"{cname}.{name}"] = "id"
     return dropped, detached
 
 

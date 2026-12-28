@@ -28,7 +28,8 @@ with the 0.x caveat that a minor release may tighten validation.
   it renames the definition. LinkML refused a copy in which the two differed.
 - `lokf adapt --root` refuses a class that has a parent, and names the
   ancestor to pass. It removed the parent, and the class lost its slots.
-- `lokf adapt` reads an identifier that `slot_usage` declares. For a copy
+- `lokf adapt` reads an identifier that `slot_usage` declares, on the classes
+  that declare it: the others keep the slot as a plain one. For a copy
   with no root it lists the classes `--root` could name, and no longer calls
   the copy a domain vocabulary.
 
